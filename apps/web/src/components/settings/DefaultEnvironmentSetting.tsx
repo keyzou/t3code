@@ -24,10 +24,10 @@ export function DefaultEnvironmentSetting() {
   );
   const primaryLabel = primaryEnvironment
     ? gt`${{ environment: primaryEnvironment.label }} (this app)`
-    : gt("Automatic");
+    : gt`Automatic`;
   const chosenEnvironment = choices.find((environment) => environment.environmentId === chosen);
   const selectedLabel =
-    chosen === null ? primaryLabel : (chosenEnvironment?.label ?? gt("Removed environment"));
+    chosen === null ? primaryLabel : (chosenEnvironment?.label ?? gt`Removed environment`);
   const fallsBack = chosen !== null && chosenEnvironment?.connection.phase !== "connected";
 
   return (
@@ -36,14 +36,12 @@ export function DefaultEnvironmentSetting() {
       description={
         fallsBack
           ? gt`${{ selected: selectedLabel }} isn't connected, so ${{ fallback: primaryLabel }} is used until it is.`
-          : gt(
-              "Where new threads without a project start, and which environment Settings opens on. Saved on this device.",
-            )
+          : gt`Where new threads without a project start, and which environment Settings opens on. Saved on this device.`
       }
       resetAction={
         chosen !== null ? (
           <SettingResetButton
-            ariaLabel={gt("Reset default environment to default")}
+            ariaLabel={gt`Reset default environment to default`}
             onClick={() => void updateClientSettings({ defaultEnvironmentId: null })}
           />
         ) : null
@@ -56,11 +54,7 @@ export function DefaultEnvironmentSetting() {
             void updateClientSettings({ defaultEnvironmentId: next?.environmentId ?? null });
           }}
         >
-          <SelectTrigger
-            size="sm"
-            className="w-full sm:w-48"
-            aria-label={gt("Default environment")}
-          >
+          <SelectTrigger size="sm" className="w-full sm:w-48" aria-label={gt`Default environment`}>
             <SelectValue>{selectedLabel}</SelectValue>
           </SelectTrigger>
           <SelectPopup align="end" alignItemWithTrigger={false}>

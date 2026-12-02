@@ -194,10 +194,8 @@ export function AutoSettleSettingsRows(props: {
         {supportsAutoArchive ? (
           <SettingsSwitchRow
             icon="archivebox"
-            label={gt("Auto-archive settled threads")}
-            subtitle={gt(
-              "Archive threads that stayed settled this long. Restoring one starts the count again.",
-            )}
+            label={gt`Auto-archive settled threads`}
+            subtitle={gt`Archive threads that stayed settled this long. Restoring one starts the count again.`}
             value={archiveAfterDays !== null}
             disabled={disabledFor("sidebarAutoArchiveAfterDays")}
             onValueChange={(value) =>
@@ -219,7 +217,7 @@ export function AutoSettleSettingsRows(props: {
               value={archiveAfterDays}
               min={MIN_SIDEBAR_AUTO_ARCHIVE_AFTER_DAYS}
               max={MAX_SIDEBAR_AUTO_ARCHIVE_AFTER_DAYS}
-              label={gt("Days settled before auto-archive")}
+              label={gt`Days settled before auto-archive`}
               disabled={disabledFor("sidebarAutoArchiveAfterDays")}
               onValueChange={(value) => writeToAll({ sidebarAutoArchiveAfterDays: value })}
             />

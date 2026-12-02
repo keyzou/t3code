@@ -560,7 +560,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       : []),
     ...(settings.sidebarAutoArchiveAfterDays !==
     DEFAULT_UNIFIED_SETTINGS.sidebarAutoArchiveAfterDays
-      ? [gt("Auto-archive settled threads")]
+      ? [gt`Auto-archive settled threads`]
       : []),
     ...(settings.autoResumeLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads
       ? [gt`Resume after usage limits`]
@@ -2174,14 +2174,12 @@ export function ThreadsSettingsPanel() {
               serverScoped
               settingKeys={["sidebarAutoArchiveAfterDays"]}
               {...setting("auto-archive-settled-threads")}
-              description={gt(
-                "Archive threads that stayed settled this long. Restore them from Archived threads.",
-              )}
+              description={gt`Archive threads that stayed settled this long. Restore them from Archived threads.`}
               resetAction={
                 settings.sidebarAutoArchiveAfterDays !==
                 DEFAULT_UNIFIED_SETTINGS.sidebarAutoArchiveAfterDays ? (
                   <SettingResetButton
-                    ariaLabel={gt("Reset auto-archive to default")}
+                    ariaLabel={gt`Reset auto-archive to default`}
                     onClick={() =>
                       updateSettings({
                         sidebarAutoArchiveAfterDays:
@@ -2202,7 +2200,7 @@ export function ThreadsSettingsPanel() {
                         : null,
                     })
                   }
-                  aria-label={gt("Auto-archive settled threads")}
+                  aria-label={gt`Auto-archive settled threads`}
                 />
               }
             />
@@ -2212,13 +2210,13 @@ export function ThreadsSettingsPanel() {
               serverScoped
               settingKeys={["sidebarAutoArchiveAfterDays"]}
               title={setting("days-before-auto-archive").title}
-              description={gt("Restoring an archived thread starts the count again.")}
+              description={gt`Restoring an archived thread starts the count again.`}
               control={
                 <AutoSettleDaysInput
                   value={settings.sidebarAutoArchiveAfterDays}
                   min={MIN_SIDEBAR_AUTO_ARCHIVE_AFTER_DAYS}
                   max={MAX_SIDEBAR_AUTO_ARCHIVE_AFTER_DAYS}
-                  aria-label={gt("Days settled before auto-archive")}
+                  aria-label={gt`Days settled before auto-archive`}
                   onCommit={(days, options) =>
                     updateSettings({ sidebarAutoArchiveAfterDays: days }, options)
                   }
