@@ -23,7 +23,7 @@ export function DefaultEnvironmentSetting() {
     (environment) => environment.environmentId === primaryEnvironmentId,
   );
   const primaryLabel = primaryEnvironment
-    ? gt("{environment} (this app)", { environment: primaryEnvironment.label })
+    ? gt`${{ environment: primaryEnvironment.label }} (this app)`
     : gt("Automatic");
   const chosenEnvironment = choices.find((environment) => environment.environmentId === chosen);
   const selectedLabel =
@@ -35,10 +35,7 @@ export function DefaultEnvironmentSetting() {
       {...setting("default-environment")}
       description={
         fallsBack
-          ? gt("{selected} isn't connected, so {fallback} is used until it is.", {
-              selected: selectedLabel,
-              fallback: primaryLabel,
-            })
+          ? gt`${{ selected: selectedLabel }} isn't connected, so ${{ fallback: primaryLabel }} is used until it is.`
           : gt(
               "Where new threads without a project start, and which environment Settings opens on. Saved on this device.",
             )
