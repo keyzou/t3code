@@ -547,6 +547,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("hide fold running monitoring threads inbox sidebar shelf")],
   },
   {
+    id: "hide-scheduled-task-threads",
+    title: msg("Hide scheduled task threads"),
+    to: "/settings/general",
+    searchTerms: [msg("scheduled tasks automations runs sidebar filter clutter")],
+  },
+  {
     id: "boring-sidebar",
     title: msg("Boring sidebar (group by project)"),
     to: "/settings/labs",

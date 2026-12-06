@@ -185,6 +185,7 @@ export function useThreadListV2(input: {
   readonly shelfPreferencesLoaded: boolean;
   readonly workingShelfEnabled: boolean;
   readonly workingShelfExpanded: boolean;
+  readonly hideScheduledTaskThreads?: boolean;
   readonly projectFolders?: ThreadListV2ProjectFolders | null;
   readonly snoozedShelfExpanded: boolean;
   readonly settledShelfExpanded: boolean;
@@ -321,6 +322,7 @@ export function useThreadListV2(input: {
         now: layoutTime,
         workingShelfEnabled,
         workingShelfExpanded: input.workingShelfExpanded,
+        hideScheduledTaskThreads: input.hideScheduledTaskThreads === true,
         projectFolders,
         inboxReturnAt: inbox.returnedAt,
         isWorking: inbox.isWorking,
@@ -356,6 +358,7 @@ export function useThreadListV2(input: {
       layoutTime,
       workingShelfEnabled,
       input.workingShelfExpanded,
+      input.hideScheduledTaskThreads,
       projectFolders,
       inbox.returnedAt,
       inbox.isWorking,

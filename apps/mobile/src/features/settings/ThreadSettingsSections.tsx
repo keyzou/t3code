@@ -271,6 +271,8 @@ export function WorkingSectionSettings() {
   const preferences = useAtomValue(mobilePreferencesAtom);
   const workingShelfEnabled =
     AsyncResult.isSuccess(preferences) && preferences.value.workingShelfEnabled !== false;
+  const hideScheduledTaskThreads =
+    AsyncResult.isSuccess(preferences) && preferences.value.hideScheduledTaskThreads === true;
 
   return (
     <View className="gap-3">
@@ -291,6 +293,17 @@ export function WorkingSectionSettings() {
           be moved.
         </T>
       </Text>
+      <SettingsSection>
+        <SettingsSwitchRow
+          icon="clock"
+          label={gt`Hide scheduled task threads`}
+          subtitle={gt`Search still finds them.`}
+          value={hideScheduledTaskThreads}
+          onValueChange={(value) => {
+            void savePreferences({ hideScheduledTaskThreads: value });
+          }}
+        />
+      </SettingsSection>
     </View>
   );
 }

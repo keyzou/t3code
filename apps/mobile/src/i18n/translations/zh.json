@@ -11174,6 +11174,8 @@
   "3e4c09e80ef06226": "Auto-archive settled threads",
   "02b3280d272df8ad": "Archive threads that stayed settled this long. Restoring one starts the count again.",
   "0a6a8acc8a396549": "Days settled before auto-archive",
+  "c0be12907f42aa35": "隐藏定时任务会话",
+  "11287325f5f7b082": "搜索仍可找到它们。",
   "c8c52fccfab3ed12": "不活跃天数",
   "312272392000822e": "Settled days",
   "bd1801b4c1402c9f": "自动搞定默认值不一致",

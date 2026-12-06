@@ -560,6 +560,10 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.sidebarWorkingShelfEnabled !== DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled
       ? [gt`Working section`]
       : []),
+    ...(settings.sidebarHideScheduledTaskThreads !==
+    DEFAULT_UNIFIED_SETTINGS.sidebarHideScheduledTaskThreads
+      ? [gt`Hide scheduled task threads`]
+      : []),
     ...(settings.sidebarAutoSettleAfterDays !== DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays
       ? [gt`Auto-settle inactive threads`]
       : []),
@@ -761,6 +765,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,
       sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,
       sidebarWorkingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled,
+      sidebarHideScheduledTaskThreads: DEFAULT_UNIFIED_SETTINGS.sidebarHideScheduledTaskThreads,
       sidebarAutoSettleAfterDays: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays,
       sidebarAutoSettleKeepPullRequests: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests,
       sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
@@ -1016,6 +1021,37 @@ export function GeneralSettingsPanel() {
                 updateSettings({ sidebarWorkingShelfEnabled: Boolean(checked) })
               }
               aria-label={gt`Working section`}
+            />
+          }
+        />
+        <SettingsRow
+          {...setting("hide-scheduled-task-threads")}
+          description={
+            <T>
+              Leave threads that scheduled tasks start out of the sidebar. Search still finds them.
+            </T>
+          }
+          resetAction={
+            settings.sidebarHideScheduledTaskThreads !==
+            DEFAULT_UNIFIED_SETTINGS.sidebarHideScheduledTaskThreads ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset hide scheduled task threads to default`}
+                onClick={() =>
+                  updateSettings({
+                    sidebarHideScheduledTaskThreads:
+                      DEFAULT_UNIFIED_SETTINGS.sidebarHideScheduledTaskThreads,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.sidebarHideScheduledTaskThreads}
+              onCheckedChange={(checked) =>
+                updateSettings({ sidebarHideScheduledTaskThreads: Boolean(checked) })
+              }
+              aria-label={gt`Hide scheduled task threads`}
             />
           }
         />

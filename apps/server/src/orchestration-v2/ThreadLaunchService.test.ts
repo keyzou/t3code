@@ -604,6 +604,22 @@ it.effect("retains automation and sender attribution while a message waits in th
     assert.equal(message?.scheduledTaskId, scheduledTaskId);
     assert.equal(message?.senderThreadId, senderThreadId);
     assert.equal(message?.text, "Run the audit");
+    // A task sending to a thread does not make it the task's thread; launching one does.
+    assert.isUndefined((yield* threads.getThreadShell(launched.threadId))?.scheduledTaskId);
+    const taskLaunch = launchInput({
+      command: "command:automation:launch",
+      thread: "thread:automation:launch",
+      message: "Scheduled run",
+      workspace: { type: "worktree", baseRef: "main" },
+    });
+    const launchedByTask = yield* launches.launch({
+      ...taskLaunch,
+      initialMessage: { ...taskLaunch.initialMessage!, scheduledTaskId },
+    });
+    assert.equal(
+      (yield* threads.getThreadShell(launchedByTask.threadId))?.scheduledTaskId,
+      scheduledTaskId,
+    );
     // A fresh send queues instead of steering, so it needs no steerable run.
     const fresh = yield* threads.sendToThread({
       projectId,

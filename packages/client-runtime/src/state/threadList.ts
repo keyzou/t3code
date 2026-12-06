@@ -35,7 +35,7 @@ export interface EnvironmentLookup {
 
 export type VisibleThreadListThread = Pick<
   EnvironmentThreadShell,
-  "archivedAt" | "environmentId" | "id" | "lineage"
+  "archivedAt" | "environmentId" | "id" | "lineage" | "scheduledTaskId"
 > & {
   readonly projectId: string;
   readonly handoff?: EnvironmentThreadShell["handoff"];
@@ -45,6 +45,8 @@ export interface FilterVisibleThreadListOptions {
   readonly environmentId?: EnvironmentId | null | undefined;
   readonly scopedProjectKeys?: ReadonlySet<string> | null | undefined;
   readonly delegatedUnderParent?: ReadonlySet<string> | undefined;
+  /** Leave out threads a scheduled task launched. Searches pass false so they still find them. */
+  readonly hideScheduledTaskThreads?: boolean | undefined;
 }
 
 const EMPTY_KEYS: ReadonlySet<string> = new Set();
@@ -96,8 +98,8 @@ export function createMemoizedSettledThreadSorter<
 /**
  * Visible threads for a thread list: unarchived, not shown under a listed parent
  * (subagents, side chats, or delegated tasks in `delegatedUnderParent`), within
- * the optional environment/project scope, and without departed handoff copies
- * whose continuation is also listed.
+ * the optional environment/project scope, optionally not launched by a scheduled
+ * task, and without departed handoff copies whose continuation is also listed.
  */
 export function filterVisibleThreadListThreads<T extends VisibleThreadListThread>(
   threads: readonly T[],
@@ -106,9 +108,11 @@ export function filterVisibleThreadListThreads<T extends VisibleThreadListThread
   const delegatedUnderParent = options.delegatedUnderParent ?? EMPTY_KEYS;
   const environmentId = options.environmentId ?? null;
   const scopedProjectKeys = options.scopedProjectKeys ?? null;
+  const hideScheduledTaskThreads = options.hideScheduledTaskThreads === true;
   const listed = threads.filter(
     (thread) =>
       thread.archivedAt === null &&
+      !(hideScheduledTaskThreads && thread.scheduledTaskId !== undefined) &&
       !isShownUnderParent(
         { environmentId: thread.environmentId, threadId: thread.id },
         thread.lineage,
@@ -165,6 +169,7 @@ export type PartitionableThread = Pick<
   | "projectId"
   | "remoteWorking"
   | "runtime"
+  | "scheduledTaskId"
   | "settledAt"
   | "settledOverride"
   | "snoozedAt"
@@ -182,6 +187,7 @@ export interface PartitionThreadListInput<T extends PartitionableThread> {
   readonly environmentId?: EnvironmentId | null | undefined;
   readonly scopedProjectKeys?: ReadonlySet<string> | null | undefined;
   readonly delegatedUnderParent?: ReadonlySet<string> | undefined;
+  readonly hideScheduledTaskThreads?: boolean | undefined;
   readonly snoozeEnvironmentIds?: EnvironmentLookup | undefined;
   readonly settlementEnvironmentIds?: EnvironmentLookup | undefined;
   /** Settled threads with queued offline outbox messages stay out of Settled. */
@@ -218,6 +224,7 @@ export function partitionThreadList<T extends PartitionableThread>(
     environmentId: input.environmentId,
     scopedProjectKeys: input.scopedProjectKeys,
     delegatedUnderParent: input.delegatedUnderParent,
+    hideScheduledTaskThreads: input.hideScheduledTaskThreads,
   });
   const workingShelfEnabled = input.workingShelfEnabled === true;
   const checkWorking = input.isWorking ?? isThreadWorking;

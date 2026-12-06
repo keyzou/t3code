@@ -12012,6 +12012,8 @@
   "3e4c09e80ef06226": "Auto-archive settled threads",
   "02b3280d272df8ad": "Archive threads that stayed settled this long. Restoring one starts the count again.",
   "0a6a8acc8a396549": "Days settled before auto-archive",
+  "c0be12907f42aa35": "Hide scheduled task threads",
+  "11287325f5f7b082": "Search still finds them.",
   "c8c52fccfab3ed12": "Inactive days",
   "312272392000822e": "Settled days",
   "bd1801b4c1402c9f": "Auto-settle defaults differ",

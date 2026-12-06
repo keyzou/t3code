@@ -45,6 +45,10 @@ Enabled by default (**Settings → General → Working section**, per device). U
 
 While enabled, Active is sorted by most recent return (manual reordering is paused until you turn it off).
 
+### Hide scheduled task threads
+
+Turn on **Settings → General → Hide scheduled task threads** (per device; on mobile, next to **Working section**) to keep threads that scheduled tasks start out of the sidebar. Searching the sidebar or the command palette still finds them. A thread you pointed a scheduled task at stays listed, and so does a fork of a scheduled task's thread. Threads that tasks started before you updated T3 Code stay listed too.
+
 ### Group threads by project (beta)
 
 Enable **Settings → Labs → Boring sidebar (group by project)** on web, desktop, or mobile (per device) to group active threads into collapsible project folders. Pinned threads stay above; Snoozed and Settled stay below. In this mode, the Working section and active thread reordering are disabled (dragging a thread onto the composer on web/desktop still works).

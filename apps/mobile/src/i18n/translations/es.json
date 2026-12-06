@@ -12207,6 +12207,8 @@
   "3e4c09e80ef06226": "Auto-archive settled threads",
   "02b3280d272df8ad": "Archive threads that stayed settled this long. Restoring one starts the count again.",
   "0a6a8acc8a396549": "Days settled before auto-archive",
+  "c0be12907f42aa35": "Ocultar hilos de tareas programadas",
+  "11287325f5f7b082": "La búsqueda los sigue encontrando.",
   "c8c52fccfab3ed12": "Días de inactividad",
   "312272392000822e": "Settled days",
   "bd1801b4c1402c9f": "Los valores predeterminados de resolución automática difieren",

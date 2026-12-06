@@ -3,6 +3,7 @@ import {
   ProjectId,
   RunId,
   RuntimeRequestId,
+  ScheduledTaskId,
   ThreadId,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadShell,
@@ -807,6 +808,30 @@ describe("filterVisibleThreadListThreads", () => {
     expect(filterVisibleThreadListThreads([left, archived]).map((entry) => entry.id)).toEqual([
       "thread-left",
     ]);
+  });
+
+  it("leaves out threads a scheduled task launched only when asked", () => {
+    const thread = (id: string) => ({
+      environmentId,
+      id: ThreadId.make(id),
+      projectId: "project",
+      archivedAt: null,
+      lineage: {
+        rootThreadId: ThreadId.make(id),
+        parentThreadId: null,
+        relationshipToParent: null,
+      },
+    });
+    const threads = [
+      { ...thread("scheduled"), scheduledTaskId: ScheduledTaskId.make("task") },
+      thread("plain"),
+    ];
+    const ids = (hideScheduledTaskThreads: boolean) =>
+      filterVisibleThreadListThreads(threads, { hideScheduledTaskThreads }).map(
+        (entry) => entry.id,
+      );
+    expect(ids(true)).toEqual(["plain"]);
+    expect(ids(false)).toEqual(["scheduled", "plain"]);
   });
 });
 
