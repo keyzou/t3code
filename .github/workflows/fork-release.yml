@@ -113,6 +113,14 @@ jobs:
 
       - run: vp run build:desktop:bundle
 
+      # Upstream's release-desktop.yml restores this file; the artifact upload skips hidden paths.
+      - name: Stage web asset manifest
+        run: |
+          manifest=apps/server/dist/client/.vite/manifest.json
+          if [[ -f "$manifest" ]]; then
+            cp "$manifest" apps/server/dist/client/vite-manifest.release.json
+          fi
+
       - uses: actions/upload-artifact@v7
         with:
           name: js-bundle
