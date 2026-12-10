@@ -14208,5 +14208,8 @@
       "v": "v"
     },
     " % sollten jetzt verbraucht sein"
+  ],
+  "7a101aceb8045610": [
+    ["count", "plural", { "one": [["count"], " läuft"], "other": [["count"], " laufen"] }]
   ]
 }
