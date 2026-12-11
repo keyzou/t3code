@@ -42,7 +42,6 @@ import {
   type VcsCreateWorktreeInput,
   type VcsRef,
 } from "@t3tools/contracts";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { createLegacyTextEncodingDetector } from "@t3tools/shared/filePreview";
 import { dedupeRemoteBranchesWithLocalMatches, refSearchMatches } from "@t3tools/shared/git";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -143,13 +142,17 @@ const ZERO_GIT_OID_PATTERN = /^0+$/;
 const GIT_IDENT_KEYWORD = /\$Id:[^$\n]*\$/g;
 const REVIEW_BRANCH_COMMIT_LIMIT = 100;
 const REVIEW_BRANCH_SUBJECT_LIMIT = 300;
-const truncateReviewSubject = (subject: string) =>
-  subject.slice(
-    0,
-    splitsSurrogatePair(subject, REVIEW_BRANCH_SUBJECT_LIMIT)
-      ? REVIEW_BRANCH_SUBJECT_LIMIT - 1
-      : REVIEW_BRANCH_SUBJECT_LIMIT,
-  );
+const reviewSubjectGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+// Cut between grapheme clusters so a flag, joined emoji, or accented letter stays whole.
+const truncateReviewSubject = (subject: string) => {
+  if (subject.length <= REVIEW_BRANCH_SUBJECT_LIMIT) return subject;
+  let end = 0;
+  for (const { segment } of reviewSubjectGraphemes.segment(subject)) {
+    if (end + segment.length > REVIEW_BRANCH_SUBJECT_LIMIT) break;
+    end += segment.length;
+  }
+  return subject.slice(0, end);
+};
 const REVIEW_BRANCH_COMMIT_MAX_OUTPUT_BYTES = 128 * 1024;
 // Client patch parsers require a/ and b/ prefixes; override user diff prefix settings.
 export const PATCH_RENDER_PREFIX_ARGS = ["--src-prefix=a/", "--dst-prefix=b/"] as const;
@@ -1765,20 +1768,26 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     },
   );
 
-  const sharedConfigLocks = new Map<string, Semaphore.Semaphore>();
-  const withSharedConfigLock = <A, E>(cwd: string, effect: Effect.Effect<A, E>) =>
-    resolveRepositoryPaths(cwd).pipe(
-      Effect.orElseSucceed(() => null),
-      Effect.flatMap((repositoryPaths) => {
-        if (repositoryPaths === null) return effect;
-        let lock = sharedConfigLocks.get(repositoryPaths.gitCommonDir);
-        if (lock === undefined) {
-          lock = Semaphore.makeUnsafe(1);
-          sharedConfigLocks.set(repositoryPaths.gitCommonDir, lock);
-        }
-        return lock.withPermit(effect);
-      }),
-    );
+  const makeRepositoryLock = () => {
+    const locks = new Map<string, Semaphore.Semaphore>();
+    return <A, E>(cwd: string, effect: Effect.Effect<A, E>) =>
+      resolveRepositoryPaths(cwd).pipe(
+        Effect.orElseSucceed(() => null),
+        Effect.flatMap((repositoryPaths) => {
+          if (repositoryPaths === null) return effect;
+          let lock = locks.get(repositoryPaths.gitCommonDir);
+          if (lock === undefined) {
+            lock = Semaphore.makeUnsafe(1);
+            locks.set(repositoryPaths.gitCommonDir, lock);
+          }
+          return lock.withPermit(effect);
+        }),
+      );
+  };
+  const withSharedConfigLock = makeRepositoryLock();
+  // Pulls from one checkout share FETCH_HEAD, so concurrent ones (several projects in
+  // subfolders of one repository) fail with "Cannot fast-forward to multiple branches".
+  const withPullLock = makeRepositoryLock();
 
   const execute: GitVcsDriver.GitVcsDriver["Service"]["execute"] = (input) =>
     executeRaw(input).pipe(
@@ -10137,7 +10146,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return yield* withListRefsInvalidation(cwd, pushCurrentBranch(cwd, fallbackBranch, options));
     }),
     pullCurrentBranch: Effect.fnUntraced(function* (cwd) {
-      return yield* withListRefsInvalidation(cwd, pullCurrentBranch(cwd));
+      return yield* withListRefsInvalidation(cwd, withPullLock(cwd, pullCurrentBranch(cwd)));
     }),
     readRangeContext,
     getReviewBranchCommits,
