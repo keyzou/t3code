@@ -276,6 +276,7 @@ import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
+import { SidebarScheduledRunsMenu } from "./sidebar/SidebarScheduledRunsMenu";
 import {
   composerDraftHasUserContent,
   DraftId,
@@ -1181,8 +1182,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const isSearchingThreads = threadSearchQuery.trim().length > 0;
   const threads = useQuietThreadShells(isSearchingThreads);
   // Searching still finds them, so a hidden thread is never out of reach.
-  const hideScheduledTaskThreads =
-    useClientSettings((s) => s.sidebarHideScheduledTaskThreads) && !isSearchingThreads;
+  const scheduledTaskThreadsHidden = useClientSettings((s) => s.sidebarHideScheduledTaskThreads);
+  const hideScheduledTaskThreads = scheduledTaskThreadsHidden && !isSearchingThreads;
+  const scheduledRunThreads = scheduledTaskThreadsHidden
+    ? threads.filter((thread) => thread.scheduledTaskId !== undefined && thread.archivedAt === null)
+    : [];
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   const listedThreads =
     promotingDraftThreadKeys.length === 0
@@ -3545,6 +3549,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   onOpenProjectSettings={openProjectSettings}
                   onOpenAddProject={openAddProjectCommandPalette}
                 />
+              }
+              scheduledRuns={
+                scheduledRunThreads.length > 0 ? (
+                  <SidebarScheduledRunsMenu
+                    threads={scheduledRunThreads}
+                    onOpenThread={(threadRef) => void navigateToThread(threadRef)}
+                    onOpenSettings={() => void router.navigate({ to: "/settings/scheduled-tasks" })}
+                  />
+                ) : null
               }
               onNewThread={handleNewThreadClick}
               newThreadDisabled={projects.length === 0}
