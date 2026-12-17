@@ -1,11 +1,16 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildThreadActionMenuItems, type ThreadActionMenuState } from "./threadActionMenu.logic";
+import type { ContextMenuItem } from "@t3tools/contracts";
+
+import {
+  buildSidebarThreadMenuItems,
+  buildThreadActionMenuItems,
+  type ThreadActionMenuState,
+} from "./threadActionMenu.logic";
 
 const baseState: ThreadActionMenuState = {
   canOperate: true,
   branch: null,
-  projectFilter: null,
   isPinned: false,
   isSettled: false,
   autoSettleEnabled: true,
@@ -77,17 +82,56 @@ describe("buildThreadActionMenuItems", () => {
     expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "continue-elsewhere")?.disabled).toBe(true);
   });
+});
 
+describe("buildSidebarThreadMenuItems", () => {
   it.each([
     [{ isActive: false, hasOtherProjects: false }, "Filter by Alpha"],
     [{ isActive: true, hasOtherProjects: false }, "Show all projects"],
     [{ isActive: false, hasOtherProjects: true }, "Add Alpha to filter"],
     [{ isActive: true, hasOtherProjects: true }, "Remove Alpha from filter"],
   ])("labels the project filter action for %o", (filter, label) => {
-    const items = buildThreadActionMenuItems({
+    const find = (list: ReadonlyArray<ContextMenuItem>): ContextMenuItem | undefined =>
+      list.reduce<ContextMenuItem | undefined>(
+        (found, item) =>
+          found ?? (item.id === "filter-by-project" ? item : find(item.children ?? [])),
+        undefined,
+      );
+    const items = buildSidebarThreadMenuItems({
       ...baseState,
+      confirmsDelete: true,
       projectFilter: { label: "Alpha", ...filter },
     });
-    expect(items.find((item) => item.id === "filter-by-project")?.label).toBe(label);
+    expect(find(items)?.label).toBe(label);
+  });
+
+  it("keeps guest sharing, copying and triage open to read-only clients", () => {
+    const items = buildSidebarThreadMenuItems({
+      ...baseState,
+      canOperate: false,
+      canTriage: true,
+      grouped: false,
+      branch: "main",
+      canShareWithGuest: true,
+      canContinueElsewhere: true,
+      canMoveWorkspace: true,
+      confirmsDelete: true,
+    });
+    const disabled = (list: ReadonlyArray<ContextMenuItem>): string[] =>
+      list.flatMap((item) => [
+        ...(item.disabled ? [item.id] : []),
+        ...disabled(item.children ?? []),
+      ]);
+    expect(disabled(items)).toEqual([
+      "pin",
+      "rename",
+      "regenerate-title",
+      "organize",
+      "group",
+      "move-workspace",
+      "continue-elsewhere",
+      "archive",
+      "delete",
+    ]);
   });
 });

@@ -5,9 +5,10 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { useMessages } from "gt-react";
 import { createContext, type ReactNode, useContext } from "react";
 
-import { useDefaultEnvironmentId } from "../../hooks/useSettings";
+import { resolveDefaultEnvironmentId, useClientSettings } from "../../hooks/useSettings";
 import { environmentCatalog } from "../../connection/catalog";
 import { type EnvironmentPresentation, useEnvironments } from "../../state/environments";
+import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { getProjectFileQueryAtom, optimisticFileAtom } from "../files/projectFilesQueryState";
 import { useSettingsProjectGroups } from "./useSettingsProjectGroups";
 import {
@@ -78,7 +79,13 @@ function useResolvedSettingsScope(rawSearch: SettingsScopeSearch, singleEnvironm
     catalogOrderedEnvironments.length === orderedEnvironments.length
       ? catalogOrderedEnvironments
       : orderedEnvironments;
-  const defaultEnvironmentId = useDefaultEnvironmentId(availableEnvironments);
+  const chosenEnvironmentId = useClientSettings((settings) => settings.defaultEnvironmentId);
+  const localEnvironmentId = useAtomValue(localEnvironmentIdAtom);
+  const defaultEnvironmentId = resolveDefaultEnvironmentId(
+    chosenEnvironmentId,
+    availableEnvironments,
+    localEnvironmentId,
+  );
   const m = useMessages();
   const search = singleEnvironment
     ? selectSingleEnvironmentScope(
