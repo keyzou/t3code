@@ -7,7 +7,7 @@ import { CalendarClockIcon, SettingsIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
 import { useNowMinute } from "../../hooks/useNowMinute";
-import { formatRelativeTimeLabel } from "../../timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { useUiStateStore } from "../../uiStateStore";
 import { resolveSidebarFolderDot, resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import {
@@ -107,7 +107,7 @@ export function SidebarScheduledRunsMenu(props: {
                 {runDot ? <span className="sr-only">{m(DOT_LABEL[runDot])}</span> : null}
               </span>
               <MenuItemLabel>{thread.title}</MenuItemLabel>
-              <MenuItemDetail>{formatRelativeTimeLabel(thread.updatedAt, nowMs, m)}</MenuItemDetail>
+              <MenuItemDetail>{formatRelativeTimeLabel(thread.updatedAt, m, nowMs)}</MenuItemDetail>
             </MenuItem>
           ))}
         </MenuGroup>
