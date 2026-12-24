@@ -1,7 +1,7 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { ProjectFolderDot } from "@t3tools/client-runtime/state/thread-list";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { msg, useGT, useMessages } from "gt-react";
 import { CalendarClockIcon, SettingsIcon } from "lucide-react";
 
