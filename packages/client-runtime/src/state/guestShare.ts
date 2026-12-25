@@ -51,3 +51,15 @@ export const GUEST_ACCESS_LEVELS: ReadonlyArray<{
 export const FULL_GUEST_ACCESS_WARNING = msg(
   "The guest can have the agent run commands on this machine in this thread's permission mode, and can approve its prompts.",
 );
+
+/**
+ * What picking a level on a live link does. Gaining full access shows the owner
+ * `FULL_GUEST_ACCESS_WARNING` to confirm first; losing it applies at once.
+ */
+export const guestAccessChange = (
+  current: GuestShareAccess,
+  picked: GuestShareAccess,
+): "none" | "confirm" | "apply" => {
+  if (picked === current) return "none";
+  return picked === "full" ? "confirm" : "apply";
+};

@@ -1,6 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
+  FULL_GUEST_ACCESS_WARNING,
+  GUEST_ACCESS_LEVELS,
+  guestAccessChange,
+} from "@t3tools/client-runtime/state/guest-share";
+import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -8,7 +13,12 @@ import {
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ThreadGuestMessage, ThreadGuestShare } from "@t3tools/contracts/guestShare";
+import {
+  guestShareAccess,
+  type GuestShareAccess,
+  type ThreadGuestMessage,
+  type ThreadGuestShare,
+} from "@t3tools/contracts/guestShare";
 import * as Atom from "effect/reactivity/Atom";
 import { type M, useMessages, msg, useGT } from "gt-react-native";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
@@ -18,10 +28,13 @@ import { Button } from "../../components/ui/Button";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import * as Dialog from "../../components/ui/Dialog";
+import { Menu } from "../../components/ui/Menu";
+import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { GUEST_PENDING_BUBBLE_CLASS_NAME, GuestMessageName } from "./guestMessageStyle";
+import { useCanChooseGuestAccess } from "./useCanShareWithGuest";
 
 const NO_GUEST_SHARE_ATOM = Atom.make<ThreadGuestShare | null>(null);
 
@@ -52,8 +65,8 @@ function alertOnFailure(failureTitle: string, result: AtomCommandResult<unknown,
 }
 
 /**
- * Owner controls for a guest link, above the composer: who the link is for and a way to stop
- * sharing. Links are created from the thread's menu, see `ThreadGuestShareSheet`. Waiting
+ * Owner controls for a guest link, above the composer: who the link is for, its access level and
+ * a way to stop sharing. Links are created from the thread's menu, see `ThreadGuestShareSheet`. Waiting
  * messages show in the feed, see `ThreadGuestPendingMessage`.
  */
 export function ThreadGuestShareBar(props: {
@@ -82,6 +95,12 @@ export function ThreadGuestShareBar(props: {
   }, [expiresAt]);
   if (threadRef === null || !share) return null;
 
+  const expired = expiredAt === share.expiresAt;
+  const status = expired
+    ? gt`Guest link expired`
+    : share.guestName === null
+      ? gt`Guest link active`
+      : gt`${{ guestName: share.guestName }} is a guest`;
   const disabled = busy || !props.canOperateThread;
   const stopSharing = () =>
     Dialog.confirm({
@@ -105,15 +124,114 @@ export function ThreadGuestShareBar(props: {
   return (
     <View className="flex-row items-center gap-2 px-4 pb-2">
       <SymbolView name="person.2" size={12} tintColorClassName="accent-foreground-muted" />
-      <Text className="min-w-0 flex-1 text-xs text-foreground-muted" numberOfLines={1}>
-        {expiredAt === share.expiresAt
-          ? gt`Guest link expired`
-          : share.guestName === null
-            ? gt`Guest link active`
-            : gt`${{ guestName: share.guestName }} is a guest`}
-      </Text>
+      <View className="min-w-0 flex-1">
+        {expired ? (
+          <GuestShareStatus status={status} />
+        ) : (
+          <GuestShareAccessControl
+            key={share.id}
+            threadRef={threadRef}
+            share={share}
+            status={status}
+          />
+        )}
+      </View>
       <Button label={gt`Stop sharing`} tone="text" disabled={disabled} onPress={stopSharing} />
     </View>
+  );
+}
+
+function GuestShareStatus(props: { readonly status: string }) {
+  return (
+    <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+      {props.status}
+    </Text>
+  );
+}
+
+/** The live link's status and access level. Owners who may create links change the level here. */
+function GuestShareAccessControl(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly share: ThreadGuestShare;
+  readonly status: string;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const { share, status } = props;
+  const { environmentId, threadId } = props.threadRef;
+  const canChooseAccess = useCanChooseGuestAccess(environmentId);
+  const permitted = useAtomValue(
+    serverEnvironment.setGuestShareAccess.permissionAtom(environmentId),
+  );
+  const setGuestShareAccess = useAtomCommand(
+    serverEnvironment.setGuestShareAccess,
+    "change guest access",
+  );
+  const [saving, setSaving] = useState(false);
+  if (!canChooseAccess) return <GuestShareStatus status={status} />;
+
+  const current = guestShareAccess(share);
+  const label = m(GUEST_ACCESS_LEVELS.find((level) => level.access === current)?.label);
+
+  const apply = async (access: GuestShareAccess) => {
+    setSaving(true);
+    const result = await setGuestShareAccess({
+      environmentId,
+      input: { threadId, shareId: share.id, access },
+    });
+    setSaving(false);
+    alertOnFailure(gt`Could not change guest access`, result, m);
+  };
+  const pick = (id: string) => {
+    const picked = GUEST_ACCESS_LEVELS.find((level) => level.access === id)?.access;
+    if (picked === undefined) return;
+    const change = guestAccessChange(current, picked);
+    if (change === "apply") void apply(picked);
+    if (change === "confirm") {
+      void Dialog.confirm({
+        title: gt`Give this guest full access?`,
+        message: m(FULL_GUEST_ACCESS_WARNING),
+        confirmText: gt`Give full access`,
+        onConfirm: () => void apply(picked),
+      });
+    }
+  };
+
+  const summary = (
+    <View className="min-h-11 justify-center">
+      <GuestShareStatus status={status} />
+      <View className="flex-row items-center gap-1">
+        <Text className="shrink text-xs text-foreground-secondary" numberOfLines={1}>
+          {label}
+        </Text>
+        {permitted ? (
+          <SymbolView
+            name="chevron.down"
+            size={10}
+            tintColorClassName="accent-icon-muted"
+            type="monochrome"
+          />
+        ) : null}
+      </View>
+    </View>
+  );
+  if (!permitted) return summary;
+  return (
+    <Menu
+      accessible
+      accessibilityRole="button"
+      accessibilityLabel={`${status}, ${gt`Guest access: ${{ level: label }}`}`}
+      title={gt`Guest access`}
+      actions={GUEST_ACCESS_LEVELS.map((level) => ({
+        id: level.access,
+        title: m(level.label),
+        state: level.access === current ? ("on" as const) : ("off" as const),
+        attributes: { disabled: saving },
+      }))}
+      onPressAction={({ nativeEvent }) => pick(nativeEvent.event)}
+    >
+      {summary}
+    </Menu>
   );
 }
 
