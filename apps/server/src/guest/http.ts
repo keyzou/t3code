@@ -12,6 +12,8 @@ import {
   GUEST_MESSAGE_MAX_ATTACHMENTS,
   GUEST_SHARE_TTL_MS,
   GuestRedeemRequest,
+  GuestRespondRequest,
+  GuestStopRequest,
   GuestSubmitRequest,
   guestSessionCookieName,
 } from "@t3tools/contracts/guestShare";
@@ -49,6 +51,8 @@ const FILE_HEADERS = {
 
 const decodeRedeem = Schema.decodeUnknownEffect(GuestRedeemRequest);
 const decodeSubmit = Schema.decodeUnknownEffect(GuestSubmitRequest);
+const decodeRespond = Schema.decodeUnknownEffect(GuestRespondRequest);
+const decodeStop = Schema.decodeUnknownEffect(GuestStopRequest);
 // The owner's thread types hold DateTime values; the JSON codec writes them as strings.
 const encodeStreamEvent = Schema.encodeEffect(
   Schema.fromJsonString(Schema.toCodecJson(GuestStreamEvent)),
@@ -64,7 +68,10 @@ const errorResponse = (error: GuestShareAccessError) =>
     { reason: error.reason, message: error.message },
     {
       status:
-        error.reason === "invalid" || error.reason === "inactive" || error.reason === "unavailable"
+        error.reason === "invalid" ||
+        error.reason === "inactive" ||
+        error.reason === "unavailable" ||
+        error.reason === "not_allowed"
           ? 403
           : error.reason === "empty" ||
               error.reason === "too_many_files" ||
@@ -203,6 +210,45 @@ const submitRoute = HttpRouter.add(
     // The parser's temporary files are removed once the response is ready.
     Effect.scoped,
   ),
+);
+
+/** The session, then the JSON body once the session opens its share and both name the same one. */
+const readAction = Effect.fn("guest.readAction")(function* <
+  Body extends { readonly shareId: string },
+  E,
+>(decode: (json: unknown) => Effect.Effect<Body, E>) {
+  const request = yield* HttpServerRequest.HttpServerRequest;
+  const guestShares = yield* GuestShareService;
+  const shareId = requestedShareId(request);
+  const session = sessionFor(request, shareId);
+  yield* guestShares.check(session);
+  const body = yield* readJson.pipe(Effect.flatMap(decode), Effect.option);
+  return body._tag === "None" || body.value.shareId !== shareId
+    ? null
+    : { guestShares, session, body: body.value };
+});
+const done = HttpServerResponse.empty({ status: 204, headers: NO_STORE });
+
+const respondRoute = HttpRouter.add(
+  "POST",
+  `${GUEST_ROUTE_PREFIX}/respond`,
+  Effect.gen(function* () {
+    const action = yield* readAction(decodeRespond);
+    if (action === null) return yield* badRequest;
+    yield* action.guestShares.respond(action.session, action.body);
+    return done;
+  }).pipe(Effect.catchTags({ GuestShareAccessError: errorResponse })),
+);
+
+const stopRoute = HttpRouter.add(
+  "POST",
+  `${GUEST_ROUTE_PREFIX}/stop`,
+  Effect.gen(function* () {
+    const action = yield* readAction(decodeStop);
+    if (action === null) return yield* badRequest;
+    yield* action.guestShares.stop(action.session, action.body);
+    return done;
+  }).pipe(Effect.catchTags({ GuestShareAccessError: errorResponse })),
 );
 
 const streamRoute = HttpRouter.add(
@@ -381,6 +427,8 @@ export const layer = Layer.mergeAll(
   redeemRoute,
   sessionRoute,
   submitRoute,
+  respondRoute,
+  stopRoute,
   streamRoute,
   renderRoute,
   itemRoute,

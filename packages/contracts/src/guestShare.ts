@@ -5,10 +5,13 @@ import {
   GuestMessageId,
   GuestShareId,
   IsoDateTime,
+  RunId,
+  RuntimeRequestId,
   ThreadId,
   TrimmedNonEmptyString,
   TrimmedString,
 } from "./baseSchemas.ts";
+import { ProviderApprovalDecision } from "./providerPolicy.ts";
 
 /**
  * A guest share lets one unauthenticated browser watch a thread over T3 Connect and propose
@@ -41,7 +44,8 @@ export const ThreadGuestMessage = Schema.Struct({
 export type ThreadGuestMessage = typeof ThreadGuestMessage.Type;
 
 /**
- * What the guest may do. `approve`: messages wait for the owner. `full`: messages run at once.
+ * What the guest may do. `approve`: messages wait for the owner. `full`: messages run at once, and
+ * the guest answers prompts and stops the current run.
  * The orchestrator reads it again when it runs a guest's command, so a lowered level wins.
  */
 export const GuestShareAccess = Schema.Literals(["approve", "full"]);
@@ -153,6 +157,39 @@ export const GuestSubmitRequest = Schema.Struct({
   text: TrimmedString.check(Schema.isMaxLength(GUEST_MESSAGE_MAX_LENGTH)),
 });
 export type GuestSubmitRequest = typeof GuestSubmitRequest.Type;
+
+const GuestAnswerText = Schema.String.check(Schema.isMaxLength(GUEST_MESSAGE_MAX_LENGTH));
+
+/** What a full access guest may reply to a prompt of the shared thread. */
+export const GuestPromptResponse = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("answer"),
+    /** Text or chosen options, keyed by question id. */
+    answers: Schema.Record(
+      Schema.String,
+      Schema.Union([GuestAnswerText, Schema.Array(GuestAnswerText)]),
+    ),
+  }),
+  Schema.Struct({ type: Schema.Literal("dismiss") }),
+  Schema.Struct({
+    type: Schema.Literal("decision"),
+    /** Never `acceptAlways`: what it allows outlives the link. */
+    decision: ProviderApprovalDecision.pick(["accept", "acceptForSession", "decline", "cancel"]),
+  }),
+]);
+export type GuestPromptResponse = typeof GuestPromptResponse.Type;
+
+/** `shareId` is the share the page shows, as for a message. */
+export const GuestRespondRequest = Schema.Struct({
+  shareId: GuestShareId,
+  requestId: RuntimeRequestId,
+  response: GuestPromptResponse,
+});
+export type GuestRespondRequest = typeof GuestRespondRequest.Type;
+
+/** Names the run the page shows, so a late Stop cannot end the turn that came after it. */
+export const GuestStopRequest = Schema.Struct({ shareId: GuestShareId, runId: RunId });
+export type GuestStopRequest = typeof GuestStopRequest.Type;
 
 export const GUEST_ROUTE_PREFIX = "/api/guest";
 /** The guest page and guest routes name the share they mean with this query parameter. */

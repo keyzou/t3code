@@ -18,6 +18,11 @@ import { imageMimeType } from "@t3tools/shared/image";
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
+import { makePendingRequestsSelector } from "@t3tools/client-runtime/state/threads";
+import type {
+  ThreadPendingApproval,
+  ThreadPendingUserInput,
+} from "@t3tools/client-runtime/state/thread-requests";
 import {
   applyThreadHistoryPage,
   applyThreadStreamItem,
@@ -197,6 +202,52 @@ export function unplacedGuestMessages(
   const unplaced = candidates.filter((message) => !placed.has(message.id));
   if (unplaced.length === 0) return EMPTY_GUEST_MESSAGES;
   return unplaced.toSorted((a, b) => a.submittedAt.localeCompare(b.submittedAt));
+}
+
+export interface GuestPrompts {
+  readonly approvals: ReadonlyArray<ThreadPendingApproval>;
+  /** The question that has waited longest, which the page asks first. */
+  readonly question: ThreadPendingUserInput | null;
+}
+
+const NO_GUEST_PROMPTS: GuestPrompts = { approvals: [], question: null };
+
+/**
+ * What a full access guest may answer, oldest first. "Always allow" is left out: it outlives the
+ * link, so the server refuses it. The value keeps its identity while the prompts do, so streaming
+ * text does not re-render the timeline's rows.
+ */
+export function createGuestPrompts() {
+  const selectPending = makePendingRequestsSelector();
+  let previous: ReturnType<typeof selectPending> = null;
+  let prompts = NO_GUEST_PROMPTS;
+  return (projection: OrchestrationV2ThreadProjection): GuestPrompts => {
+    const pending = selectPending({ data: Option.some(projection) });
+    if (pending === previous) return prompts;
+    previous = pending;
+    const oldestFirst = <T extends { readonly createdAt: string }>(waiting: ReadonlyArray<T>) =>
+      waiting.toSorted((a, b) => a.createdAt.localeCompare(b.createdAt));
+    prompts =
+      pending === null
+        ? NO_GUEST_PROMPTS
+        : {
+            approvals: oldestFirst(pending.approvals).map((approval) =>
+              approval.options === undefined
+                ? approval
+                : {
+                    ...approval,
+                    options: approval.options.filter(
+                      (option) => option.decision !== "acceptAlways",
+                    ),
+                  },
+            ),
+            question:
+              oldestFirst(pending.userInputs).find(
+                (question) => question.responseCapability !== "not_resumable",
+              ) ?? null,
+          };
+    return prompts;
+  };
 }
 
 /** "23h left" or "5m left", rounded down but never below "1m left" before expiry. */

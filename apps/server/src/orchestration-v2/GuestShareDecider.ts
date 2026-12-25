@@ -1,22 +1,28 @@
-import type { GuestMessageId, GuestShareId } from "@t3tools/contracts/baseSchemas";
+import { GuestMessageId, type GuestShareId } from "@t3tools/contracts/baseSchemas";
 import type {
   GuestMessageAttribution,
   OrchestrationMessageContext,
 } from "@t3tools/contracts/composerContext";
 import {
+  GUEST_MESSAGE_MAX_LENGTH,
   GUEST_PENDING_ATTACHMENT_BYTES_LIMIT,
   GUEST_PENDING_MESSAGE_LIMIT,
   GUEST_RESOLVED_MESSAGE_LIMIT,
   guestShareAccess,
+  type GuestPromptResponse,
   type ThreadGuestMessage,
   type ThreadGuestShare,
 } from "@t3tools/contracts/guestShare";
-import type {
-  OrchestrationV2AppThread,
-  OrchestrationV2ServerCommand,
+import {
+  type OrchestrationV2AppThread,
+  type OrchestrationV2Run,
+  type OrchestrationV2RuntimeRequest,
+  type OrchestrationV2ServerCommand,
 } from "@t3tools/contracts/orchestrationV2";
+import { ProviderRequestKind } from "@t3tools/contracts/providerPolicy";
 import * as DateTime from "effect/DateTime";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 
 export type GuestShareCommand = Extract<
   OrchestrationV2ServerCommand,
@@ -36,12 +42,21 @@ export type GuestMessageSubmitCommand = Extract<
   { readonly type: "thread.guest-message.submit" }
 >;
 
+/** What a full access guest does to the agent's work besides sending messages. */
+export type GuestActionCommand = Extract<
+  OrchestrationV2ServerCommand,
+  { readonly type: "thread.guest-request.respond" | "thread.guest-run.stop" }
+>;
+
 /** Failures a guest may be told about. Any other dispatch failure reaches them as "rejected". */
 export const GUEST_FAILURE = {
   inactive: "This guest link is no longer active.",
   used: "This guest link was already used.",
   busy: "Wait for the owner to answer your earlier messages.",
   filesBusy: "Wait for the owner to answer your earlier messages before you attach more files.",
+  notAllowed: "This guest link does not let you do this.",
+  promptClosed: "This prompt is no longer waiting for an answer.",
+  runEnded: "This turn already ended.",
 } as const;
 
 const isExpired = (share: ThreadGuestShare, now: DateTime.Utc) =>
@@ -290,6 +305,60 @@ export function decideDirectGuestMessage(input: {
     });
   });
 }
+
+/** The guest behind a command, while the link lets them act without the owner. */
+export function decideFullAccessGuest(
+  thread: OrchestrationV2AppThread,
+  shareId: GuestShareId,
+  now: DateTime.Utc,
+): Result.Result<GuestActor, string> {
+  return Result.flatMap(activeGuestShare(thread, shareId, now), (share) =>
+    share.guestName === null
+      ? Result.fail(GUEST_FAILURE.inactive)
+      : guestShareAccess(share) !== "full"
+        ? Result.fail(GUEST_FAILURE.notAllowed)
+        : Result.succeed({ name: share.guestName, shareId }),
+  );
+}
+
+export interface GuestActor {
+  readonly name: string;
+  readonly shareId: GuestShareId;
+}
+
+const isApprovalKind = Schema.is(ProviderRequestKind);
+
+/** A guest answers questions and tool approvals. Any other request, such as a sign-in, is the owner's. */
+export const guestMayRespond = (
+  request: Pick<OrchestrationV2RuntimeRequest, "kind" | "status"> | undefined,
+  response: GuestPromptResponse,
+): boolean =>
+  request?.status === "pending" &&
+  (response.type === "decision" ? isApprovalKind(request.kind) : request.kind === "user_input");
+
+export const isStoppableRun = (run: Pick<OrchestrationV2Run, "status">): boolean =>
+  run.status === "preparing" || run.status === "starting" || run.status === "running";
+
+/**
+ * A guest's answer as the thread records it and as an agent that reads answers as messages gets
+ * it: named like a guest message, so it is neither the owner's words nor a slash command.
+ */
+export const guestAnswer = (guest: GuestActor, requestId: string, replies: string) => ({
+  text: `Message from guest ${guest.name}:\n\n${replies}`,
+  context: {
+    version: 1 as const,
+    records: [],
+    guest: {
+      guestMessageId: GuestMessageId.make(`answer:${requestId}`),
+      name: guest.name,
+      text:
+        replies.length > GUEST_MESSAGE_MAX_LENGTH
+          ? `${replies.slice(0, GUEST_MESSAGE_MAX_LENGTH - 1)}…`
+          : replies,
+      shareId: guest.shareId,
+    },
+  } satisfies OrchestrationMessageContext,
+});
 
 /**
  * The owner cancelled a queued send, so the agent never got the message. It shows as dismissed,
