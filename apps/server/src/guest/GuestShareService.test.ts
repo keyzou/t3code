@@ -32,7 +32,7 @@ import type {
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -82,14 +82,17 @@ const adapter = {
   openSession: () => Effect.die("No provider process needed for guest shares"),
 } satisfies ProviderAdapter.ProviderAdapter["Service"];
 const layerDatabase = SqlitePersistence.layerMemory;
-const makeLayerOrchestration = (settings: Parameters<typeof ServerSettings.layerTest>[0] = {}) =>
+const makeLayerOrchestration = (
+  settings: Parameters<typeof ServerSettings.layerTest>[0] = {},
+  getCapabilities: ProviderAdapter.ProviderAdapter["Service"]["getCapabilities"] = adapter.getCapabilities,
+) =>
   Layer.mergeAll(
     layerDatabase,
     ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
     EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
     ProviderReplayHarness.layerWithRegistry(
       { name: "guest-share-service" },
-      ProviderAdapterRegistry.layerFromAdapters([adapter]),
+      ProviderAdapterRegistry.layerFromAdapters([{ ...adapter, getCapabilities }]),
       { databaseLayer: layerDatabase, runEffectWorker: false, settings },
     ),
   );
@@ -1562,6 +1565,9 @@ it.effect(
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
 
+/** What the guest's page sends with every try of one draft. */
+const SUBMISSION_ID = "6f0e8a52-6c0b-4a1e-9a55-0d6b1f6a2c11";
+
 /** The shared thread's runs, and the messages of its guest. */
 const sharedThread = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -1662,6 +1668,97 @@ it.effect("records nothing when a full access guest's turn is refused", () =>
       ),
     ),
   ),
+);
+
+it.effect.each(["approve", "full"] as const)("a repeated submission is one message: %s", (access) =>
+  Effect.gen(function* () {
+    const { guestShares, session, shareId } = yield* joinGuest(access);
+    const submit = guestShares.submit(
+      session,
+      { shareId, text: "hi", submissionId: SUBMISSION_ID },
+      yield* uploadsOf([png("a.png")]),
+    );
+    // The guest can press Send again while the server still works on the first request.
+    yield* Effect.all([submit, submit], { concurrency: "unbounded" });
+    yield* guestShares.setAccess({ threadId, shareId, access: "approve" });
+    yield* submit;
+
+    const { statuses, runs, guestMessages } = yield* sharedThread;
+    assert.deepEqual(statuses, [["hi", access === "full" ? "sent" : "pending"]]);
+    assert.lengthOf(runs, access === "full" ? 1 : 0);
+    assert.lengthOf(guestMessages, access === "full" ? 1 : 0);
+    assert.lengthOf(yield* storedFiles, 1);
+    const [message] = yield* waitingMessages;
+    const file = message!.attachments![0]!;
+    assert.isTrue(Exit.isSuccess(yield* Effect.exit(guestShares.attachment(session, file.id))));
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+it.effect("a submission refused for too many waiting messages can be sent again", () =>
+  Effect.gen(function* () {
+    const { orchestrator, guestShares, session, shareId } = yield* joinedGuest;
+    for (const text of ["1", "2", "3"]) yield* guestShares.submit(session, { shareId, text }, []);
+    const submit = guestShares.submit(
+      session,
+      { shareId, text: "4", submissionId: SUBMISSION_ID },
+      [],
+    );
+    assert.equal((yield* Effect.flip(submit)).reason, "busy");
+    yield* orchestrator.dispatch({
+      type: "thread.guest-message.dismiss",
+      commandId: CommandId.make("make-room"),
+      threadId,
+      guestMessageId: (yield* waitingMessages)[0]!.id,
+    });
+    yield* submit;
+    assert.deepEqual((yield* sharedThread).statuses.at(-1), ["4", "pending"]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a full access submission the provider refused can be sent again", () =>
+  Effect.gen(function* () {
+    const available = yield* Ref.make(true);
+    const getCapabilities = () =>
+      Effect.flatMap(Ref.get(available), (yes) =>
+        yes
+          ? Effect.succeed(CodexProviderCapabilities)
+          : new ProviderAdapter.ProviderAdapterCapabilitiesError({
+              driver: adapter.driver,
+              cause: "unavailable",
+            }),
+      );
+    yield* Effect.gen(function* () {
+      const { guestShares, session, shareId } = yield* joinGuest("full");
+      const submit = guestShares.submit(
+        session,
+        { shareId, text: "hi", submissionId: SUBMISSION_ID },
+        [],
+      );
+      yield* Ref.set(available, false);
+      assert.equal((yield* Effect.flip(submit)).reason, "rejected");
+      assert.deepEqual((yield* sharedThread).statuses, []);
+      yield* Ref.set(available, true);
+      yield* submit;
+      const shared = yield* sharedThread;
+      assert.deepEqual(shared.statuses, [["hi", "sent"]]);
+      assert.lengthOf(shared.runs, 1);
+    }).pipe(Effect.provide(makeLayerTest(undefined, makeLayerOrchestration({}, getCapabilities))));
+  }),
+);
+
+it.effect("a submission id means nothing to another link", () =>
+  Effect.gen(function* () {
+    const { guestShares, session, shareId } = yield* joinGuest("full");
+    yield* guestShares.submit(session, { shareId, text: "a", submissionId: SUBMISSION_ID }, []);
+    const { url } = yield* guestShares.create({ threadId });
+    const next = yield* guestShares.redeem({ credential: url.split("#")[1]!, name: "Eve" });
+    yield* guestShares.submit(
+      next.token,
+      { shareId: next.shareId, text: "b", submissionId: SUBMISSION_ID },
+      [],
+    );
+    assert.deepEqual((yield* sharedThread).statuses, [["b", "pending"]]);
+  }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("raising access leaves waiting messages waiting", () =>
@@ -1890,14 +1987,39 @@ const guestPost = Effect.fn(function* (session: string, shareId: GuestShareId) {
             method: "POST",
             headers: {
               cookie: `${guestSessionCookieName(shareId)}=${session}`,
-              "content-type": "application/json",
+              ...(body instanceof FormData ? {} : { "content-type": "application/json" }),
             },
-            body: JSON.stringify({ shareId, ...body }),
+            body: body instanceof FormData ? body : JSON.stringify({ shareId, ...body }),
           },
         ),
       ),
     );
 });
+
+it.live("the message route takes a submission id from form data, or none", () =>
+  Effect.gen(function* () {
+    const { session, shareId } = yield* joinGuest();
+    const post = yield* guestPost(session, shareId);
+    const submit = (text: string, submissionId?: string) => {
+      const form = new FormData();
+      form.append("shareId", shareId);
+      form.append("text", text);
+      if (submissionId !== undefined) form.append("submissionId", submissionId);
+      return Effect.map(post("messages", form), (response) => response.status);
+    };
+    assert.equal(yield* submit("once", SUBMISSION_ID), 204);
+    assert.equal(yield* submit("once", SUBMISSION_ID), 204);
+    assert.equal(yield* submit("bad", "x".repeat(5_000)), 400);
+    // A page loaded before ids existed sends none.
+    assert.equal(yield* submit("old page"), 204);
+    assert.equal(yield* submit("old page"), 204);
+    assert.deepEqual((yield* sharedThread).statuses, [
+      ["once", "pending"],
+      ["old page", "pending"],
+      ["old page", "pending"],
+    ]);
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
 
 // Live: the web handler runs on the real clock, which must agree with the link's expiry.
 it.live("guests cannot always allow", () =>

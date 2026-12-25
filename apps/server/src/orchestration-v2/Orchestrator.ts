@@ -20111,6 +20111,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           if (command.type === "message.dispatch" && command.steerFollowUpOfRunId !== undefined) {
             return yield* cause;
           }
+          // The guest's page tries a refused message again under the same command ID.
+          if (
+            command.type === "thread.guest-message.submit" ||
+            (command.type === "message.dispatch" && command.guestSubmission !== undefined)
+          ) {
+            return yield* cause;
+          }
           const rejectedAt = yield* DateTime.now;
           const receipt = yield* eventSink
             .commitRejectedCommand({

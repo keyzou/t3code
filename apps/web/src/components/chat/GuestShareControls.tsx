@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   FULL_GUEST_ACCESS_WARNING,
   GUEST_ACCESS_LEVELS,
+  guestAccessChange,
 } from "@t3tools/client-runtime/state/guest-share";
 import type { EnvironmentThreadStructure } from "@t3tools/client-runtime/state/shell";
 import {
@@ -256,9 +257,10 @@ function GuestAccessMenu({
   const label = GUEST_ACCESS_LEVELS.find((level) => level.access === current)?.label;
   if (!permitted) return <span>{m(label)}</span>;
 
-  const change = async (access: GuestShareAccess) => {
-    if (access === current) return;
-    if (access === "full") {
+  const pick = async (access: GuestShareAccess) => {
+    const change = guestAccessChange(current, access);
+    if (change === "none") return;
+    if (change === "confirm") {
       const confirmed = await readLocalApi()?.dialogs.confirm(
         [gt`Give this guest full access?`, m(FULL_GUEST_ACCESS_WARNING)].join("\n\n"),
       );
@@ -297,7 +299,7 @@ function GuestAccessMenu({
       <MenuPopup align="start">
         <MenuRadioGroup
           value={current}
-          onValueChange={(value) => void change(value as GuestShareAccess)}
+          onValueChange={(value) => void pick(value as GuestShareAccess)}
         >
           {GUEST_ACCESS_LEVELS.map((level) => (
             <MenuRadioItem key={level.access} value={level.access} closeOnClick>
