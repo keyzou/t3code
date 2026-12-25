@@ -183,7 +183,7 @@ const pendingRequest = (
   resolvedAt: null,
 });
 
-/** A running turn that asks a question and for a command's approval. */
+/** A running turn that asks a question, for a command's approval and for a secret. */
 const promptingThread = opening(
   [run("run-1", 1, "running")],
   [
@@ -212,6 +212,14 @@ const promptingThread = opening(
       requestId: RuntimeRequestId.make("approval"),
       requestKind: "command",
       prompt: "rm -rf dist",
+    },
+    {
+      ...itemBase("secret", 7),
+      status: "waiting",
+      type: "secret_request",
+      label: "Deploy token",
+      reason: "To publish the build",
+      secretStatus: "pending",
     },
   ],
   undefined,
@@ -318,6 +326,12 @@ describe("GuestPage", () => {
         ),
       );
 
+    // The owner alone hands a secret over, whatever the level.
+    const secretIsReadOnly = async () => {
+      await expect.element(screen.getByText(/Deploy token/)).toBeVisible();
+      expect(screen.container.querySelector("input[type=password]")).toBeNull();
+      expect(screen.getByRole("button", { name: "Save securely" }).query()).toBeNull();
+    };
     const controls = [
       screen.getByRole("button", { name: "Approve" }),
       screen.getByRole("button", { name: /Blue/ }),
@@ -326,8 +340,10 @@ describe("GuestPage", () => {
 
     await expect.element(screen.getByText("The owner approves each message")).toBeVisible();
     for (const control of controls) expect(control.query()).toBeNull();
+    await secretIsReadOnly();
     await setAccess("full");
     for (const control of controls) await expect.element(control).toBeVisible();
+    await secretIsReadOnly();
     await expect
       .element(screen.getByText("Full access: your messages run without approval"))
       .toBeVisible();
