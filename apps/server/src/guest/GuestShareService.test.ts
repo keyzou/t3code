@@ -68,16 +68,17 @@ const adapter = {
   openSession: () => Effect.die("No provider process needed for guest shares"),
 } satisfies ProviderAdapter.ProviderAdapter["Service"];
 const layerDatabase = SqlitePersistence.layerMemory;
-const layerOrchestration = Layer.mergeAll(
-  layerDatabase,
-  ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
-  EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
-  ProviderReplayHarness.layerWithRegistry(
-    { name: "guest-share-service" },
-    ProviderAdapterRegistry.layerFromAdapters([adapter]),
-    { databaseLayer: layerDatabase, runEffectWorker: false },
-  ),
-);
+const makeLayerOrchestration = (settings: Parameters<typeof ServerSettings.layerTest>[0] = {}) =>
+  Layer.mergeAll(
+    layerDatabase,
+    ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
+    EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
+    ProviderReplayHarness.layerWithRegistry(
+      { name: "guest-share-service" },
+      ProviderAdapterRegistry.layerFromAdapters([adapter]),
+      { databaseLayer: layerDatabase, runEffectWorker: false, settings },
+    ),
+  );
 
 const layerConnect = (getHostname: Effect.Effect<string | null>) =>
   Layer.succeed(
@@ -133,7 +134,10 @@ const layerAnalytics = Layer.succeed(
   AnalyticsService.AnalyticsService,
   makeTestAnalytics(() => Effect.succeed(true)),
 );
-const makeLayerTest = (getHostname: Effect.Effect<string | null> = Effect.succeed("env.t3.test")) =>
+const makeLayerTest = (
+  getHostname: Effect.Effect<string | null> = Effect.succeed("env.t3.test"),
+  layerOrchestration = makeLayerOrchestration(),
+) =>
   GuestShareService.layer.pipe(
     Layer.provideMerge(
       CommandOutputHub.layer.pipe(
@@ -1574,4 +1578,123 @@ it.effect("a stale dialog cannot change a new link", () =>
     const { thread } = yield* orchestrator.getThreadRecords(threadId, []);
     assert.deepEqual(thread.guestShare, share);
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("full access runs a guest message at once", () =>
+  Effect.gen(function* () {
+    const { guestShares, session, shareId } = yield* joinGuest("full");
+    yield* guestShares.submit(session, { shareId, text: "hi" }, []);
+    const shared = yield* sharedThread;
+    assert.deepEqual(shared.statuses, [["hi", "sent"]]);
+    assert.deepEqual(
+      shared.guestMessages.map((message) => message.text),
+      ["Message from guest Sam:\n\nhi"],
+    );
+    assert.deepEqual(
+      shared.runs.map((run) => run.status),
+      ["starting"],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("full access queues behind an active run", () =>
+  Effect.gen(function* () {
+    const { guestShares, session, shareId } = yield* joinGuest("full");
+    yield* guestShares.submit(session, { shareId, text: "first" }, []);
+    yield* guestShares.submit(session, { shareId, text: "second" }, []);
+    const shared = yield* sharedThread;
+    assert.deepEqual(shared.statuses, [
+      ["first", "sent"],
+      ["second", "sent"],
+    ]);
+    assert.deepEqual(
+      shared.runs.map((run) => run.status),
+      ["starting", "queued"],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("full access sends guest files", () =>
+  Effect.gen(function* () {
+    const { guestShares, session, shareId } = yield* joinGuest("full");
+    yield* guestShares.submit(session, { shareId, text: "" }, yield* uploadsOf([png("a.png")]));
+    const { guestMessages, runs } = yield* sharedThread;
+    const [file] = guestMessages[0]!.attachments;
+    assert.equal(file?.name, "a.png");
+    assert.equal(guestMessages[0]!.runId, runs[0]!.id);
+    assert.isTrue(Exit.isSuccess(yield* Effect.exit(guestShares.attachment(session, file!.id))));
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+it.effect("records nothing when a full access guest's turn is refused", () =>
+  Effect.gen(function* () {
+    const { guestShares, session, shareId } = yield* joinGuest("full");
+    const error = yield* Effect.flip(
+      guestShares.submit(session, { shareId, text: "hi" }, yield* uploadsOf([png("a.png")])),
+    );
+    assert.equal(error.reason, "rejected");
+    const shared = yield* sharedThread;
+    assert.deepEqual(shared.statuses, []);
+    assert.lengthOf(shared.runs, 0);
+    assert.deepEqual(yield* storedFiles, []);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      makeLayerTest(
+        undefined,
+        makeLayerOrchestration({
+          providerInstances: { [instanceId]: { driver: adapter.driver, enabled: false } },
+        }),
+      ),
+    ),
+  ),
+);
+
+it.effect("raising access leaves waiting messages waiting", () =>
+  Effect.gen(function* () {
+    const { guestShares, session, shareId } = yield* joinedGuest;
+    yield* guestShares.submit(session, { shareId, text: "before" }, []);
+    yield* guestShares.setAccess({ threadId, shareId, access: "full" });
+    assert.deepEqual((yield* sharedThread).statuses, [["before", "pending"]]);
+    yield* guestShares.submit(session, { shareId, text: "after" }, []);
+    const shared = yield* sharedThread;
+    assert.deepEqual(shared.statuses, [
+      ["before", "pending"],
+      ["after", "sent"],
+    ]);
+    assert.lengthOf(shared.runs, 1);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("lowering access takes effect at once", () =>
+  Effect.gen(function* () {
+    const { guestShares, session, shareId } = yield* joinGuest("full");
+    yield* guestShares.setAccess({ threadId, shareId, access: "approve" });
+    yield* guestShares.submit(session, { shareId, text: "hi" }, []);
+    const shared = yield* sharedThread;
+    assert.deepEqual(shared.statuses, [["hi", "pending"]]);
+    assert.lengthOf(shared.runs, 0);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("access is decided at dispatch", () =>
+  Effect.gen(function* () {
+    // Authorization reads the thread, then asks Connect for the host; this runs in between.
+    const onHostCheck = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+    const hostname = Ref.getAndSet(onHostCheck, Effect.void).pipe(
+      Effect.flatten,
+      Effect.as("env.t3.test"),
+    );
+    yield* Effect.gen(function* () {
+      const { guestShares, session, shareId } = yield* joinGuest("full");
+      yield* Ref.set(
+        onHostCheck,
+        guestShares.setAccess({ threadId, shareId, access: "approve" }).pipe(Effect.orDie),
+      );
+      yield* guestShares.submit(session, { shareId, text: "hi" }, []);
+      const shared = yield* sharedThread;
+      assert.deepEqual(shared.statuses, [["hi", "pending"]]);
+      assert.lengthOf(shared.runs, 0);
+    }).pipe(Effect.provide(makeLayerTest(hostname)));
+  }),
 );

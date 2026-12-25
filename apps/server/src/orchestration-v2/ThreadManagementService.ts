@@ -79,6 +79,7 @@ import * as Stream from "effect/Stream";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import { providerTurnCapabilities } from "./CommandPolicy.ts";
+import { hasFullGuestAccess } from "./GuestShareDecider.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as HistoryReads from "../diagnostics/HistoryReads.ts";
@@ -915,6 +916,19 @@ const make = Effect.gen(function* () {
               commandId: command.commandId,
               instanceId: (command.modelSelection ?? projection.thread.modelSelection).instanceId,
             }),
+          ),
+        );
+      // With full access the message starts a turn, as the owner's Send does.
+      case "thread.guest-message.submit":
+        return orchestrator.getThreadRecords(command.threadId, []).pipe(
+          Effect.flatMap(({ thread }) =>
+            hasFullGuestAccess(thread, command.shareId)
+              ? assertProviderInstanceEnabled({
+                  projectId: thread.projectId,
+                  commandId: command.commandId,
+                  instanceId: thread.modelSelection.instanceId,
+                })
+              : Effect.void,
           ),
         );
       case "delegated_task.request":

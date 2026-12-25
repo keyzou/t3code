@@ -63,6 +63,7 @@ import {
   THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
 } from "../orchestration-v2/threadHistoryPaging.ts";
 import { coalesceThreadLiveStream } from "../orchestration-v2/ThreadLiveEventCoalescer.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import {
   boundedSnapshotResponseFields,
   withLiveTextDeltas,
@@ -267,6 +268,7 @@ const guestTurnItemRow = <Row extends { readonly item: OrchestrationV2TurnItem }
 const make = Effect.gen(function* () {
   const observe = yield* HistoryReads.HistoryReads;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const threads = yield* ThreadManagement.ThreadManagementService;
   const commandOutputs = yield* CommandOutputHub.CommandOutputHub;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -358,9 +360,9 @@ const make = Effect.gen(function* () {
   );
 
   const dispatchGuestCommand = (
-    command: Parameters<Orchestrator.OrchestratorV2["Service"]["dispatch"]>[0],
+    command: Parameters<ThreadManagement.ThreadManagementService["Service"]["dispatch"]>[0],
   ) =>
-    orchestrator.dispatch(command).pipe(
+    threads.dispatch(command).pipe(
       Effect.mapError(
         (error) =>
           new GuestShareAccessError({
@@ -553,15 +555,23 @@ const make = Effect.gen(function* () {
       return yield* new GuestShareAccessError({ reason: "empty" });
     }
     const attachments = yield* storeUploads(thread.id, uploads);
+    const submitId = yield* commandId("submit");
     yield* dispatchGuestCommand({
       type: "thread.guest-message.submit",
-      commandId: yield* commandId("submit"),
+      commandId: submitId,
       threadId: thread.id,
       shareId: share.id,
       guestMessageId: GuestMessageId.make(yield* random.uuidV4()),
       text: request.text,
       ...(attachments.length === 0 ? {} : { attachments }),
-    }).pipe(Effect.onError(() => removeStored(attachments)));
+    }).pipe(
+      // A dispatch can also fail after its commit, when the turn already has the files.
+      Effect.onError(() =>
+        Effect.flatMap(threads.hasAcceptedReceipt(submitId), (accepted) =>
+          accepted ? Effect.void : removeStored(attachments),
+        ),
+      ),
+    );
     yield* analytics.record("feature.used", {
       feature: "guest_message.submit",
       variant: attachments.length === 0 ? "text_only" : "with_files",

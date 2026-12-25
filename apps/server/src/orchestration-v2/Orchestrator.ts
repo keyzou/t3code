@@ -3,7 +3,6 @@ import { graphemeSegmenter } from "@t3tools/shared/graphemes";
 import {
   type GuestShareId,
   type ProjectId,
-  type GuestMessageId,
   type NodeId,
   type ProviderSessionId,
   type ProviderThreadId,
@@ -225,12 +224,15 @@ import {
 } from "./NotificationMailbox.ts";
 import { EventSinkV2, type ReactorEventStream } from "./EventSink.ts";
 import {
+  decideDirectGuestMessage,
   decideGuestMessageSend,
   guestShareAfterCancelledSend,
   releasedGuestAttachmentIds,
   withoutGuestAttribution,
   decideGuestShareCommand,
+  type GuestMessageSubmitCommand,
   type GuestShareCommand,
+  hasFullGuestAccess,
 } from "./GuestShareDecider.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import { withCommandMetrics } from "../observability/Metrics.ts";
@@ -518,9 +520,15 @@ export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
 type RunInterruptCommand = Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }> & {
   readonly allowAlreadySettled?: true;
 };
+/** `guestSubmission` is a full access guest's own message, which this turn records and sends. */
+type MessageDispatchCommand = Extract<
+  OrchestrationV2Command,
+  { readonly type: "message.dispatch" }
+> & { readonly guestSubmission?: GuestMessageSubmitCommand };
 type DispatchCommand =
-  | Exclude<OrchestrationV2ServerCommand, { readonly type: "run.interrupt" }>
-  | RunInterruptCommand;
+  | Exclude<OrchestrationV2ServerCommand, { readonly type: "run.interrupt" | "message.dispatch" }>
+  | RunInterruptCommand
+  | MessageDispatchCommand;
 
 export interface OrchestratorV2DispatchResult {
   readonly sequence: number;
@@ -5420,13 +5428,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // Emitted before the message so the send and the status change commit together, and so
   // `dispatchMessage`, which reads pending events, keeps the updated share.
   const emitGuestMessageSent = Effect.fn("orchestrationV2.dispatch.guestMessageSent")(function* (
-    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
-    guestMessageId: GuestMessageId,
+    command: MessageDispatchCommand,
     thread: OrchestrationV2AppThread,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
   ) {
+    const { guestMessageId, guestSubmission } = command;
     const now = yield* DateTime.now;
-    const decided = decideGuestMessageSend({ thread, guestMessageId, now });
+    const decided =
+      guestSubmission !== undefined
+        ? decideDirectGuestMessage({ thread, command: guestSubmission, now })
+        : guestMessageId !== undefined
+          ? decideGuestMessageSend({ thread, guestMessageId, now })
+          : undefined;
+    if (decided === undefined) return undefined;
     if (Result.isFailure(decided)) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -19543,10 +19557,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "message.dispatch": {
         const thread = yield* refuseNativeSubagentMessage(command);
         yield* refuseMovedThread(command, thread.handoff);
-        const guestSend =
-          command.guestMessageId === undefined
-            ? undefined
-            : yield* emitGuestMessageSent(command, command.guestMessageId, thread, events);
+        const guestSend = yield* emitGuestMessageSent(command, thread, events);
         const dispatched =
           guestSend === undefined
             ? withoutGuestAttribution(command)
@@ -20415,8 +20426,50 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
 
+  /**
+   * A full access guest's message goes the way of the owner's Send. The level read under the
+   * thread lock decides, so one lowered after the guest was authorized leaves the message waiting.
+   * So does one raised after the first read here, which chose not to prepare for a turn.
+   */
+  const dispatchGuestMessage = Effect.fnUntraced(function* (command: GuestMessageSubmitCommand) {
+    const { threadId } = command;
+    const hasFullAccess = Effect.map(
+      findThread(threadId),
+      (thread) => thread !== null && hasFullGuestAccess(thread, command.shareId),
+    );
+    if (!(yield* hasFullAccess)) {
+      return yield* threadDispatch.withLock(threadId, dispatchWithReceiptEffect(command));
+    }
+    const send = {
+      type: "message.dispatch",
+      commandId: command.commandId,
+      threadId,
+      messageId: MessageId.make(command.commandId),
+      guestSubmission: command,
+      text: command.text,
+      attachments: command.attachments ?? [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "user",
+      creationSource: "web",
+    } satisfies MessageDispatchCommand;
+    yield* ensureLaunchWorktree(send);
+    return yield* messageIntake.withLock(
+      threadId,
+      withSubagentParentLock(
+        threadId,
+        threadDispatch.withLock(
+          threadId,
+          Effect.flatMap(hasFullAccess, (full) => dispatchWithReceiptEffect(full ? send : command)),
+        ),
+      ),
+    );
+  });
+
   // dispatchCommandWithReceipt owns the dispatch span; this wrapper selects the thread locks.
   const dispatchWithReceipt = Effect.fnUntraced(function* (command: DispatchCommand) {
+    if (command.type === "thread.guest-message.submit") {
+      return yield* dispatchGuestMessage(command);
+    }
     // The latest stable run is the one with a checkpoint. Wait for a just-completed run's capture,
     // outside the locks its commit takes, so a fork right after a turn starts from that turn.
     if (

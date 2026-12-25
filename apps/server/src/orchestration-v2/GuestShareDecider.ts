@@ -7,6 +7,7 @@ import {
   GUEST_PENDING_ATTACHMENT_BYTES_LIMIT,
   GUEST_PENDING_MESSAGE_LIMIT,
   GUEST_RESOLVED_MESSAGE_LIMIT,
+  guestShareAccess,
   type ThreadGuestMessage,
   type ThreadGuestShare,
 } from "@t3tools/contracts/guestShare";
@@ -28,6 +29,11 @@ export type GuestShareCommand = Extract<
       | "thread.guest-message.submit"
       | "thread.guest-message.dismiss";
   }
+>;
+
+export type GuestMessageSubmitCommand = Extract<
+  GuestShareCommand,
+  { readonly type: "thread.guest-message.submit" }
 >;
 
 /** Failures a guest may be told about. Any other dispatch failure reaches them as "rejected". */
@@ -98,6 +104,25 @@ function trimResolved(messages: ReadonlyArray<ThreadGuestMessage>): Array<Thread
   return kept.toReversed();
 }
 
+const withGuestMessage = (
+  share: ThreadGuestShare,
+  command: GuestMessageSubmitCommand,
+  status: "pending" | "sent",
+  now: DateTime.Utc,
+): ThreadGuestShare => ({
+  ...share,
+  messages: trimResolved([
+    ...share.messages,
+    {
+      id: command.guestMessageId,
+      text: command.text,
+      status,
+      submittedAt: DateTime.formatIso(now),
+      ...(command.attachments === undefined ? {} : { attachments: command.attachments }),
+    },
+  ]),
+});
+
 const resolveMessage = (
   share: ThreadGuestShare,
   guestMessageId: GuestMessageId,
@@ -162,16 +187,10 @@ export function decideGuestShareCommand(input: {
       return withShare({ ...active.success, guestName: command.guestName });
     }
     case "thread.guest-message.submit": {
-      if (
-        thread.archivedAt !== null ||
-        thread.deletedAt !== null ||
-        share === null ||
-        share.id !== command.shareId ||
-        share.guestName === null ||
-        isExpired(share, now)
-      ) {
-        return Result.fail(GUEST_FAILURE.inactive);
-      }
+      const active = activeGuestShare(thread, command.shareId, now);
+      if (Result.isFailure(active)) return Result.fail(active.failure);
+      const share = active.success;
+      if (share.guestName === null) return Result.fail(GUEST_FAILURE.inactive);
       if (
         share.messages.filter((message) => message.status === "pending").length >=
         GUEST_PENDING_MESSAGE_LIMIT
@@ -186,19 +205,7 @@ export function decideGuestShareCommand(input: {
       if (attachments.length > 0 && pendingBytes > GUEST_PENDING_ATTACHMENT_BYTES_LIMIT) {
         return Result.fail(GUEST_FAILURE.filesBusy);
       }
-      const guestShare: ThreadGuestShare = {
-        ...share,
-        messages: trimResolved([
-          ...share.messages,
-          {
-            id: command.guestMessageId,
-            text: command.text,
-            status: "pending",
-            submittedAt: DateTime.formatIso(now),
-            ...(attachments.length === 0 ? {} : { attachments }),
-          },
-        ]),
-      };
+      const guestShare = withGuestMessage(share, command, "pending", now);
       // A request needs the owner, so a settled thread comes back as a new message brings it.
       return thread.settledOverride === "settled"
         ? Result.succeed({
@@ -223,22 +230,22 @@ export function decideGuestShareCommand(input: {
 }
 
 /**
- * Marks a guest message sent. `text` is what the agent receives: it names the guest so the agent
- * does not mistake it for the owner's words, and so a guest cannot start a slash command.
- * `guest` lets clients show the guest's own text with their name beside it.
+ * `text` is what the agent receives: it names the guest so the agent does not mistake it for the
+ * owner's words, and so a guest cannot start a slash command. `guest` lets clients show the
+ * guest's own text with their name beside it.
  */
+interface GuestMessageSend {
+  readonly thread: OrchestrationV2AppThread;
+  readonly text: string;
+  readonly guest: GuestMessageAttribution;
+}
+
+/** Marks a waiting guest message sent by the owner. */
 export function decideGuestMessageSend(input: {
   readonly thread: OrchestrationV2AppThread;
   readonly guestMessageId: GuestMessageId;
   readonly now: DateTime.Utc;
-}): Result.Result<
-  {
-    readonly thread: OrchestrationV2AppThread;
-    readonly text: string;
-    readonly guest: GuestMessageAttribution;
-  },
-  string
-> {
+}): Result.Result<GuestMessageSend, string> {
   const share = input.thread.guestShare ?? null;
   if (share === null) return Result.fail("This thread has no guest link.");
   const message = share.messages.find((candidate) => candidate.id === input.guestMessageId);
@@ -249,6 +256,39 @@ export function decideGuestMessageSend(input: {
     text: `Message from guest ${name}, sent by the owner:\n\n${guestText}`,
     guest: { guestMessageId: input.guestMessageId, name, text: guestText, shareId: share.id },
   }));
+}
+
+/** Whether the link a command names lets its guest act without the owner. */
+export const hasFullGuestAccess = (
+  thread: OrchestrationV2AppThread,
+  shareId: GuestShareId,
+): boolean => thread.guestShare?.id === shareId && guestShareAccess(thread.guestShare) === "full";
+
+/** Records a full access guest's message as sent, without the owner and without waiting. */
+export function decideDirectGuestMessage(input: {
+  readonly thread: OrchestrationV2AppThread;
+  readonly command: GuestMessageSubmitCommand;
+  readonly now: DateTime.Utc;
+}): Result.Result<GuestMessageSend, string> {
+  const { thread, command, now } = input;
+  return Result.flatMap(activeGuestShare(thread, command.shareId, now), (share) => {
+    const name = share.guestName;
+    if (name === null) return Result.fail(GUEST_FAILURE.inactive);
+    return Result.succeed({
+      thread: {
+        ...thread,
+        guestShare: withGuestMessage(share, command, "sent", now),
+        updatedAt: now,
+      },
+      text: `Message from guest ${name}:\n\n${command.text}`,
+      guest: {
+        guestMessageId: command.guestMessageId,
+        name,
+        text: command.text,
+        shareId: share.id,
+      },
+    });
+  });
 }
 
 /**
@@ -277,7 +317,7 @@ export function guestShareAfterCancelledSend(
   };
 }
 
-/** Guest attribution comes only from `decideGuestMessageSend`; a client cannot claim it. */
+/** Guest attribution comes only from a `GuestMessageSend`; a client cannot claim it. */
 export function withoutGuestAttribution<
   C extends { readonly context?: OrchestrationMessageContext | undefined },
 >(command: C): C {
