@@ -54,8 +54,12 @@ model.
 - **Guest links are not sessions.** [GuestShareService](../../apps/server/src/guest/GuestShareService.ts)
   issues HMAC tokens bound to one share in the thread projection—never `SessionStore` rows—so no
   RPC, WebSocket, or MCP route can accept one. Closing, replacing, or archiving the share revokes
-  every token. Guest routes also require T3 Connect to still serve the link's hostname (never rely
-  on the request `Host` header alone).
+  every token. A share's access level decides whether a guest message waits or runs as a turn. The
+  level is read when the message is dispatched, under the thread lock, never when the request is
+  authorized: a guest whose access was just lowered must not get one more turn. Raising it needs
+  `access:write`, like creating a link, because it lets the guest drive the agent. Guest routes also
+  require T3 Connect to still serve the link's hostname (never rely on the request `Host` header
+  alone).
 - **MCP clients (`mcp-client`) are a separate audience.** Outside agents authenticate on `/mcp` via
   PKCE OAuth ([McpOAuth](../../apps/server/src/auth/McpOAuth.ts)), with stateless client
   registration so unauthenticated callers cannot grow server state. Users grant read-only access or
