@@ -11,7 +11,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
-import { GUEST_SHARE_TTL_MS } from "@t3tools/contracts/guestShare";
+import { GUEST_SHARE_TTL_MS, type GuestShareAccess } from "@t3tools/contracts/guestShare";
 import type { GuestStreamEvent } from "@t3tools/contracts/guestStream";
 import type {
   OrchestrationV2ThreadHistoryPage,
@@ -153,7 +153,7 @@ const layerTest = makeLayerTest();
 
 const threadId = ThreadId.make("thread:guest-share-service");
 
-const shareThreadFor = Effect.fn(function* (threadId: ThreadId) {
+const shareThreadFor = Effect.fn(function* (threadId: ThreadId, access?: GuestShareAccess) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   yield* orchestrator.dispatch({
     type: "thread.create",
@@ -170,7 +170,10 @@ const shareThreadFor = Effect.fn(function* (threadId: ThreadId) {
     creationSource: "web",
   });
   const guestShares = yield* GuestShareService.GuestShareService;
-  const { url } = yield* guestShares.create({ threadId });
+  const { url } = yield* guestShares.create({
+    threadId,
+    ...(access === undefined ? {} : { access }),
+  });
   assert.isTrue(url.startsWith("https://env.t3.test/guest#"));
   const credential = url.slice(url.indexOf("#") + 1);
   return { orchestrator, guestShares, credential };
@@ -872,14 +875,15 @@ const storedFiles = Effect.gen(function* () {
   return yield* fileSystem.readDirectory(attachmentsDir).pipe(Effect.orElseSucceed(() => []));
 });
 
-const joinedGuest = Effect.gen(function* () {
-  const shared = yield* shareThread;
+const joinGuest = Effect.fn(function* (access?: GuestShareAccess) {
+  const shared = yield* shareThreadFor(threadId, access);
   const { token: session, shareId } = yield* shared.guestShares.redeem({
     credential: shared.credential,
     name: "Sam",
   });
   return { ...shared, session, shareId };
 });
+const joinedGuest = joinGuest();
 
 const waitingMessages = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -1538,4 +1542,36 @@ it.effect(
         "unavailable",
       );
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+/** The shared thread's runs, and the messages of its guest. */
+const sharedThread = Effect.gen(function* () {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const { thread, runs, messages } = yield* orchestrator.getThreadProjection(threadId);
+  return {
+    runs,
+    guestMessages: messages.filter((message) => message.context?.guest !== undefined),
+    statuses: (thread.guestShare?.messages ?? []).map(({ text, status }) => [text, status]),
+  };
+});
+
+it.effect("a link without a level keeps approval", () =>
+  Effect.gen(function* () {
+    const { guestShares, session, shareId } = yield* joinedGuest;
+    yield* guestShares.submit(session, { shareId, text: "hi" }, []);
+    const shared = yield* sharedThread;
+    assert.deepEqual(shared.statuses, [["hi", "pending"]]);
+    assert.lengthOf(shared.runs, 0);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a stale dialog cannot change a new link", () =>
+  Effect.gen(function* () {
+    const { orchestrator, guestShares, shareId } = yield* joinedGuest;
+    const { share } = yield* guestShares.create({ threadId });
+    const error = yield* Effect.flip(guestShares.setAccess({ threadId, shareId, access: "full" }));
+    assert.equal(error.reason, "inactive");
+    const { thread } = yield* orchestrator.getThreadRecords(threadId, []);
+    assert.deepEqual(thread.guestShare, share);
+  }).pipe(Effect.provide(layerTest)),
 );

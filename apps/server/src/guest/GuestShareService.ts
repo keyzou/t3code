@@ -11,6 +11,8 @@ import {
   GuestShareCreateError,
   type GuestShareCreateInput,
   type GuestShareCreateResult,
+  GuestShareSetAccessError,
+  type GuestShareSetAccessInput,
   type GuestRedeemRequest,
   type GuestSubmitRequest,
 } from "@t3tools/contracts/guestShare";
@@ -163,6 +165,10 @@ export class GuestShareService extends Context.Service<
     readonly create: (
       input: GuestShareCreateInput,
     ) => Effect.Effect<GuestShareCreateResult, GuestShareCreateError>;
+    /** Changes what a live link's guest may do. The link and the guest's page stay the same. */
+    readonly setAccess: (
+      input: GuestShareSetAccessInput,
+    ) => Effect.Effect<void, GuestShareSetAccessError>;
     /** Spends an invite and returns the session token for the guest's cookie. */
     readonly redeem: (
       request: GuestRedeemRequest,
@@ -417,6 +423,7 @@ const make = Effect.gen(function* () {
         shareId,
         host,
         expiresAt,
+        ...(input.access === undefined ? {} : { access: input.access }),
       })
       .pipe(
         // oxlint-disable-next-line t3code/require-error-cause -- RPC wire error that carries only a reason code clients match on
@@ -431,6 +438,26 @@ const make = Effect.gen(function* () {
     }
     const credential = yield* signInvite(shareId);
     return { url: `https://${host}/guest#${credential}`, share: thread.guestShare };
+  });
+
+  const setAccess = Effect.fn("GuestShareService.setAccess")(function* (
+    input: GuestShareSetAccessInput,
+  ) {
+    yield* orchestrator
+      .dispatch({
+        type: "thread.guest-share.access.set",
+        commandId: yield* commandId("access"),
+        ...input,
+      })
+      .pipe(
+        Effect.mapError(
+          (error) =>
+            new GuestShareSetAccessError({
+              reason:
+                "cause" in error && error.cause === GUEST_FAILURE.inactive ? "inactive" : "failed",
+            }),
+        ),
+      );
   });
 
   const redeem = Effect.fn("GuestShareService.redeem")(function* (request: GuestRedeemRequest) {
@@ -918,6 +945,7 @@ const make = Effect.gen(function* () {
 
   return GuestShareService.of({
     create,
+    setAccess,
     redeem,
     check,
     submit,

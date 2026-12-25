@@ -1,4 +1,4 @@
-import type { GuestMessageId } from "@t3tools/contracts/baseSchemas";
+import type { GuestMessageId, GuestShareId } from "@t3tools/contracts/baseSchemas";
 import type {
   GuestMessageAttribution,
   OrchestrationMessageContext,
@@ -22,6 +22,7 @@ export type GuestShareCommand = Extract<
   {
     readonly type:
       | "thread.guest-share.open"
+      | "thread.guest-share.access.set"
       | "thread.guest-share.redeem"
       | "thread.guest-share.close"
       | "thread.guest-message.submit"
@@ -39,6 +40,22 @@ export const GUEST_FAILURE = {
 
 const isExpired = (share: ThreadGuestShare, now: DateTime.Utc) =>
   DateTime.toEpochMillis(now) >= Date.parse(share.expiresAt);
+
+/** The share a command names, while its link still works. */
+const activeGuestShare = (
+  thread: OrchestrationV2AppThread,
+  shareId: GuestShareId,
+  now: DateTime.Utc,
+): Result.Result<ThreadGuestShare, string> => {
+  const share = thread.guestShare ?? null;
+  return thread.archivedAt !== null ||
+    thread.deletedAt !== null ||
+    share === null ||
+    share.id !== shareId ||
+    isExpired(share, now)
+    ? Result.fail(GUEST_FAILURE.inactive)
+    : Result.succeed(share);
+};
 
 const pendingAttachments = (share: ThreadGuestShare | null) =>
   share?.messages.flatMap((message) =>
@@ -127,22 +144,22 @@ export function decideGuestShareCommand(input: {
         expiresAt: command.expiresAt,
         guestName: null,
         messages: [],
+        ...(command.access === undefined ? {} : { access: command.access }),
       });
+    }
+    case "thread.guest-share.access.set": {
+      const active = activeGuestShare(thread, command.shareId, now);
+      return Result.isFailure(active)
+        ? Result.fail(active.failure)
+        : withShare({ ...active.success, access: command.access });
     }
     case "thread.guest-share.close":
       return share === null ? Result.succeed(thread) : withShare(null);
     case "thread.guest-share.redeem": {
-      if (
-        thread.archivedAt !== null ||
-        thread.deletedAt !== null ||
-        share === null ||
-        share.id !== command.shareId ||
-        isExpired(share, now)
-      ) {
-        return Result.fail(GUEST_FAILURE.inactive);
-      }
-      if (share.guestName !== null) return Result.fail(GUEST_FAILURE.used);
-      return withShare({ ...share, guestName: command.guestName });
+      const active = activeGuestShare(thread, command.shareId, now);
+      if (Result.isFailure(active)) return Result.fail(active.failure);
+      if (active.success.guestName !== null) return Result.fail(GUEST_FAILURE.used);
+      return withShare({ ...active.success, guestName: command.guestName });
     }
     case "thread.guest-message.submit": {
       if (

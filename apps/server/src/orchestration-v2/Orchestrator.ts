@@ -830,6 +830,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.unarchive":
     case "thread.delete":
     case "thread.guest-share.open":
+    case "thread.guest-share.access.set":
     case "thread.guest-share.redeem":
     case "thread.guest-share.close":
     case "thread.guest-message.submit":
@@ -19526,6 +19527,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchPullRequestWatchSync(command, events, effects);
         break;
       case "thread.guest-share.open":
+      case "thread.guest-share.access.set":
       case "thread.guest-share.redeem":
       case "thread.guest-share.close":
       case "thread.guest-message.submit":
