@@ -16,12 +16,13 @@ Choose **Stop sharing** anytime to revoke immediately. Archiving the thread, gen
 ## Access levels
 
 - **Approve each message** (the default): guest messages appear at the end of the thread (**Request** in the sidebar). Choose **Send** to run one as a normal turn (in the thread's current permission mode—review text and files first) or **Dismiss**.
-- **Full access**: guest messages run right away under the guest's name, or queue behind the current turn, without asking you. The guest can have the agent run commands on your machine in the thread's permission mode, so only give it to someone you would let use that machine.
+- **Full access**: guest messages run right away under the guest's name, or queue behind the current turn, without asking you. The guest also answers or dismisses the agent's questions, approves or declines what it asks to do, and stops the current turn. Stopping holds queued messages, as your own Stop does. The guest can have the agent run commands on your machine in the thread's permission mode, so only give it to someone you would let use that machine.
 
-Change the level of a live link from the thread's header on web and desktop; the link stays the same and the guest's page updates. The new level applies to messages sent after the change: messages already waiting still wait for you, and work already running continues.
+Change the level of a live link from the thread's header on web and desktop; the link stays the same and the guest's page updates. The new level applies to what the guest does after the change: messages already waiting still wait for you, and work already running continues.
 
 ## What guests can see and attach
 
 - **Visible**: Thread messages, files, agent replies, images, reasoning, plans, questions, and command output. Anything the agent printed is visible—only share threads you're comfortable exposing.
-- **Restricted**: No diffs, file browser, model switching, forking, reverting, or answering approvals/questions.
+- **Restricted**: No diffs, file browser, model switching, forking, or reverting. Answering questions, approvals, and stopping need full access.
+- **Always yours**: Guests cannot choose **Always allow**, and cards that ask for a secret, a link, feedback, or a hand-off wait for you at any level.
 - **Attachments**: Up to 4 files (10 MB total) per message (PNG, JPEG, GIF, WebP images + other files), up to 20 MB total across messages waiting for approval. Dismissing or ending the link deletes pending files.

@@ -54,9 +54,13 @@ model.
 - **Guest links are not sessions.** [GuestShareService](../../apps/server/src/guest/GuestShareService.ts)
   issues HMAC tokens bound to one share in the thread projection—never `SessionStore` rows—so no
   RPC, WebSocket, or MCP route can accept one. Closing, replacing, or archiving the share revokes
-  every token. A share's access level decides whether a guest message waits or runs as a turn. The
-  level is read when the message is dispatched, under the thread lock, never when the request is
-  authorized: a guest whose access was just lowered must not get one more turn. Raising it needs
+  every token. A share's access level decides whether a guest message waits or runs as a turn, and
+  whether the guest may answer prompts and stop the run. The level is read when the action is
+  dispatched, under the thread lock, never when the request is authorized: a guest whose access was
+  just lowered must not get one more turn. An allowed action then runs as the owner's own command,
+  so a guest route must narrow it first: it names the prompt or run in the shared thread, never
+  offers `acceptAlways`, which outlives the link, and carries the guest's name so an answer sent as
+  a message is neither the owner's words nor a slash command. Raising the level needs
   `access:write`, like creating a link, because it lets the guest drive the agent. Guest routes also
   require T3 Connect to still serve the link's hostname (never rely on the request `Host` header
   alone).
