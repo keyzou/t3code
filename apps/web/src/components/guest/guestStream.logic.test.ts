@@ -3,7 +3,10 @@ import {
   GuestMessageId,
   GuestShareId,
   MessageId,
+  NodeId,
+  ProviderSessionId,
   RunId,
+  RuntimeRequestId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
@@ -18,6 +21,7 @@ import { makeThreadProjectionFixture } from "../../test-fixtures";
 import {
   applyGuestStreamEvent,
   createGuestAttachmentUrls,
+  createGuestPrompts,
   initialGuestStreamState,
   unplacedGuestMessages,
   type GuestStreamState,
@@ -272,6 +276,47 @@ describe("unplacedGuestMessages", () => {
       "dismissed",
       "late",
     ]);
+  });
+});
+
+describe("createGuestPrompts", () => {
+  it("guests cannot always allow", () => {
+    const requestId = RuntimeRequestId.make("approval");
+    const [approval] = createGuestPrompts()({
+      ...projection,
+      runtimeRequests: [
+        {
+          id: requestId,
+          nodeId: NodeId.make("approval"),
+          providerTurnId: null,
+          nativeRequestRef: null,
+          kind: "command",
+          status: "pending",
+          responseCapability: {
+            type: "live",
+            providerSessionId: ProviderSessionId.make("session"),
+          },
+          createdAt: now,
+          resolvedAt: null,
+        },
+      ],
+      turnItems: [
+        {
+          ...base,
+          id: TurnItemId.make("approval"),
+          status: "waiting",
+          type: "approval_request",
+          requestId,
+          requestKind: "command",
+          options: [
+            { decision: "decline", label: "Decline" },
+            { decision: "acceptAlways", label: "Always allow in this project", scope: "project" },
+            { decision: "accept", label: "Approve" },
+          ],
+        },
+      ],
+    }).approvals;
+    expect(approval?.options?.map((option) => option.decision)).toEqual(["decline", "accept"]);
   });
 });
 

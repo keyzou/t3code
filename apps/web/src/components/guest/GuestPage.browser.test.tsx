@@ -1,4 +1,12 @@
-import { GuestShareId, MessageId, RunId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import {
+  GuestShareId,
+  MessageId,
+  NodeId,
+  ProviderSessionId,
+  RunId,
+  RuntimeRequestId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
 import {
   GUEST_COMMAND_OUTPUT_ROUTE,
   GUEST_HISTORY_ROUTE,
@@ -8,6 +16,7 @@ import { GuestStreamEvent, type GuestShareView } from "@t3tools/contracts/guestS
 import {
   OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2Run,
+  type OrchestrationV2RuntimeRequest,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
@@ -133,6 +142,7 @@ const opening = (
   runs: ReadonlyArray<OrchestrationV2Run>,
   turnItems: ReadonlyArray<OrchestrationV2TurnItem>,
   historyCursor?: string,
+  runtimeRequests: ReadonlyArray<OrchestrationV2RuntimeRequest> = [],
 ): ReadonlyArray<GuestStreamEvent> => [
   { type: "view", view },
   {
@@ -144,6 +154,7 @@ const opening = (
       projection: {
         ...fixture,
         runs,
+        runtimeRequests,
         turnItems,
         visibleTurnItems: turnItems.map((item, position) => ({
           position,
@@ -156,6 +167,56 @@ const opening = (
     },
   },
 ];
+
+const pendingRequest = (
+  id: string,
+  kind: OrchestrationV2RuntimeRequest["kind"],
+): OrchestrationV2RuntimeRequest => ({
+  id: RuntimeRequestId.make(id),
+  nodeId: NodeId.make(id),
+  providerTurnId: null,
+  nativeRequestRef: null,
+  kind,
+  status: "pending",
+  responseCapability: { type: "live", providerSessionId: ProviderSessionId.make("session") },
+  createdAt: started,
+  resolvedAt: null,
+});
+
+/** A running turn that asks a question and for a command's approval. */
+const promptingThread = opening(
+  [run("run-1", 1, "running")],
+  [
+    ...items,
+    {
+      ...itemBase("ask", 5),
+      status: "waiting",
+      type: "user_input_request",
+      requestId: RuntimeRequestId.make("question"),
+      questions: [
+        {
+          id: "color",
+          header: "Color",
+          question: "Which color?",
+          options: [
+            { label: "Red", description: "Warm" },
+            { label: "Blue", description: "Cold" },
+          ],
+        },
+      ],
+    },
+    {
+      ...itemBase("approve", 6),
+      status: "waiting",
+      type: "approval_request",
+      requestId: RuntimeRequestId.make("approval"),
+      requestKind: "command",
+      prompt: "rm -rf dist",
+    },
+  ],
+  undefined,
+  [pendingRequest("question", "user_input"), pendingRequest("approval", "command")],
+);
 
 const finalOutput = JSON.stringify({
   kind: "replace",
@@ -246,9 +307,7 @@ describe("GuestPage", () => {
     const sources: Array<EventTarget> = [];
     using _stream = vi
       .spyOn(window, "EventSource")
-      .mockImplementation(
-        fakeEventSource(opening([run("run-1", 1, "completed")], items), sources) as never,
-      );
+      .mockImplementation(fakeEventSource(promptingThread, sources) as never);
     await using screen = await render(<GuestPage />);
     const setAccess = (access: GuestShareView["access"]) =>
       act(() =>
@@ -259,8 +318,16 @@ describe("GuestPage", () => {
         ),
       );
 
+    const controls = [
+      screen.getByRole("button", { name: "Approve" }),
+      screen.getByRole("button", { name: /Blue/ }),
+      screen.getByRole("button", { name: "Stop generation" }),
+    ];
+
     await expect.element(screen.getByText("The owner approves each message")).toBeVisible();
+    for (const control of controls) expect(control.query()).toBeNull();
     await setAccess("full");
+    for (const control of controls) await expect.element(control).toBeVisible();
     await expect
       .element(screen.getByText("Full access: your messages run without approval"))
       .toBeVisible();
@@ -269,6 +336,64 @@ describe("GuestPage", () => {
       .not.toBeInTheDocument();
     await setAccess("approve");
     await expect.element(screen.getByText("The owner approves each message")).toBeVisible();
+    for (const control of controls) await expect.element(control).not.toBeInTheDocument();
+  });
+
+  it("a full access guest answers, approves and stops from the page", async () => {
+    using _page = visit(`/guest?share=${SHARE_ID}`);
+    const posted: Array<unknown> = [];
+    using fetchSpy = vi.spyOn(window, "fetch").mockImplementation(async (url, init) => {
+      if (init?.method === "POST") posted.push([url, JSON.parse(init.body as string)]);
+      return new Response(null, { status: 204 });
+    });
+    using socket = vi.spyOn(window, "WebSocket");
+    const [first, ...rest] = promptingThread;
+    using _stream = vi
+      .spyOn(window, "EventSource")
+      .mockImplementation(
+        fakeEventSource([
+          first!.type === "view" ? { type: "view", view: { ...view, access: "full" } } : first!,
+          ...rest,
+        ]) as never,
+      );
+    await using screen = await render(<GuestPage />);
+
+    // Reached and pressed with the keyboard alone.
+    const approve = screen.getByRole("button", { name: "Approve" });
+    await expect.element(approve).toBeVisible();
+    approve.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await userEvent.fill(screen.getByRole("textbox", { name: "Type your answer" }), "/logout");
+    await userEvent.keyboard("{Enter}");
+    screen.getByRole("button", { name: "Stop generation" }).element().focus();
+    await userEvent.keyboard("{Enter}");
+
+    const route = (path: string) => `/api/guest/${path}?share=${SHARE_ID}`;
+    await vi.waitFor(() =>
+      expect(posted).toEqual([
+        [
+          route("respond"),
+          {
+            shareId: SHARE_ID,
+            requestId: "approval",
+            response: { type: "decision", decision: "accept" },
+          },
+        ],
+        [
+          route("respond"),
+          {
+            shareId: SHARE_ID,
+            requestId: "question",
+            response: { type: "answer", answers: { color: "/logout" } },
+          },
+        ],
+        [route("stop"), { shareId: SHARE_ID, runId: "run-1" }],
+      ]),
+    );
+    // Answered prompts wait for the stream, so a second press sends nothing.
+    await expect.element(approve).toBeDisabled();
+    expect(socket).not.toHaveBeenCalled();
+    expect(fetchSpy.mock.calls.every(([url]) => String(url).startsWith("/api/guest/"))).toBe(true);
   });
 
   it("sends attached files with the message, as form data", async () => {

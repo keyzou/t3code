@@ -4,7 +4,10 @@ import {
   deriveThreadActivityRun,
   deriveThreadStructureRuntime,
 } from "@t3tools/client-runtime/state/thread-execution";
-import { createQuestionHistoryProjector } from "@t3tools/client-runtime/state/thread-requests";
+import {
+  createQuestionHistoryProjector,
+  type ThreadPendingApproval,
+} from "@t3tools/client-runtime/state/thread-requests";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2ProjectedTurnItem,
@@ -28,7 +31,7 @@ import type { ChatFileAttachment } from "~/types";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { MessagesTimeline, type MessagesTimelineHistoryControls } from "./MessagesTimeline";
 import { ScrollToEndButton } from "./TimelineOverlays";
-import type { TimelineRow, TurnItemSource } from "./timelineRowContext";
+import type { TimelineRow, TimelineRowSharedState, TurnItemSource } from "./timelineRowContext";
 import { useTimelineFollow } from "./useTimelineFollow";
 
 // The timeline needs an environment id to key its rows. No environment answers to this one, so a
@@ -38,11 +41,17 @@ const NO_TURN_DIFFS: ReadonlyArray<never> = [];
 const NO_OPTIMISTIC_MESSAGES: ReadonlyArray<never> = [];
 const ignore = () => {};
 
+type ApprovalControls = {
+  readonly pendingApprovals: ReadonlyArray<ThreadPendingApproval>;
+  readonly respondingRequestIds: TimelineRowSharedState["respondingRequestIds"];
+  readonly onRespondToApproval: NonNullable<TimelineRowSharedState["onRespondToApproval"]>;
+};
+
 /**
  * A thread's own timeline, built from its projection alone and read-only: every action that would
- * reach the thread's environment (fork, revert, reply, diffs, files, other threads, shell,
- * approvals) is left out, so its control does not render. The guest page and a linked
- * environment's thread both show a thread this way.
+ * reach the thread's environment (fork, revert, reply, diffs, files, other threads, shell) is left
+ * out, so its control does not render. The guest page and a linked environment's thread both show
+ * a thread this way. Approvals wait in the timeline only for a caller that can answer them.
  */
 export function ReadOnlyThreadTimeline(props: {
   /** Keys the list. It holds no ":" so the timeline finds no environment thread behind it. */
@@ -58,6 +67,7 @@ export function ReadOnlyThreadTimeline(props: {
   readonly onImageExpand: (preview: ExpandedImagePreview) => void;
   readonly onFileOpen: (file: ChatFileAttachment) => void;
   readonly renderHtmlRender: (row: Extract<TimelineRow, { kind: "html-render" }>) => ReactNode;
+  readonly approvals?: ApprovalControls | undefined;
   readonly renderFooter?: (items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>) => ReactNode;
   /** What stands below the timeline, where the composer would. */
   readonly children: (controls: { readonly scrollToEnd: () => void }) => ReactNode;
@@ -133,6 +143,9 @@ export function ReadOnlyThreadTimeline(props: {
             renderHtmlRender={props.renderHtmlRender}
             turnItemSource={props.turnItemSource}
             historyControls={props.historyControls}
+            {...(props.approvals === undefined
+              ? {}
+              : { ...props.approvals, canOperateThread: true })}
             activeThreadEnvironmentId={NO_ENVIRONMENT_ID}
             markdownCwd={undefined}
             resolvedTheme={resolvedTheme}
