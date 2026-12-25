@@ -4054,6 +4054,8 @@
       }
     ]
   ],
+  "5dcf6608d903365e": "Aprobar cada mensaje",
+  "14b8ad63e83e6cae": "El invitado puede hacer que el agente ejecute comandos en esta máquina con el modo de permisos de este hilo, y puede aprobar sus solicitudes.",
   "12ebc88b678d7a97": "Todavía no se pueden explorar las issues de este host.",
   "bee6095ec0820dd2": "Sin conexión. Añade tu clave de API personal para listar sus issues.",
   "6c9e9697e0097edd": "Sin conexión. Añade tu token de API para listar sus issues.",

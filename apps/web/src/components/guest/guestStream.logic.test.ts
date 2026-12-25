@@ -28,6 +28,7 @@ const view: GuestShareView = {
   title: "Fix login",
   guestName: "Sam",
   expiresAt: "2026-10-24T00:00:00.000Z",
+  access: "approve",
   messages: [],
   model: { driver: null, name: "gpt-5.4" },
 };
@@ -215,6 +216,19 @@ describe("applyGuestStreamEvent", () => {
     const opened = apply([{ type: "view", view: sentView }, queuedSnapshot]);
     expect([...opened.awaitingRowIds]).toEqual([guestMessageId]);
     const placed = apply([itemEvent(2, guestMessageRow("u1", guestMessageId))], opened);
+    expect(placed.awaitingRowIds.size).toBe(0);
+  });
+
+  it("keeps a full access guest's queued message on the page until its row arrives", () => {
+    const id = GuestMessageId.make("direct");
+    const sent = { id, text: "Why?", status: "sent", submittedAt: "2026-10-23T10:00:00.000Z" };
+    const queued = apply([
+      { type: "view", view },
+      snapshot(1),
+      { type: "view", view: { ...view, messages: [{ ...sent, status: "sent" }] } },
+    ]);
+    expect([...queued.awaitingRowIds]).toEqual([id]);
+    const placed = apply([itemEvent(2, guestMessageRow("u1", id))], queued);
     expect(placed.awaitingRowIds.size).toBe(0);
   });
 

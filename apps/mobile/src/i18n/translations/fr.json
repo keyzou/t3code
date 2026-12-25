@@ -4057,6 +4057,8 @@
       }
     ]
   ],
+  "5dcf6608d903365e": "Approuver chaque message",
+  "14b8ad63e83e6cae": "L’invité peut faire exécuter des commandes par l’agent sur cette machine, dans le mode d’autorisation de ce fil, et peut approuver ses demandes.",
   "12ebc88b678d7a97": "Les tickets de cet hôte ne peuvent pas encore être consultés.",
   "bee6095ec0820dd2": "Non connecté. Ajoutez votre clé d’API personnelle pour lister ses tickets.",
   "6c9e9697e0097edd": "Non connecté. Ajoutez votre jeton d’API pour lister ses tickets.",

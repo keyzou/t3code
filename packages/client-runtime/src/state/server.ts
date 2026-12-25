@@ -2201,6 +2201,15 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:guest-share:create",
       tag: WS_METHODS.guestShareCreate,
     }),
+    // In order per thread, so the last level the owner picked is the one that stays.
+    setGuestShareAccess: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:guest-share:set-access",
+      tag: WS_METHODS.guestShareSetAccess,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.threadId]),
+      },
+    }),
     // Off the config lane: answering a card must not queue behind settings
     // edits. One answer per card at a time.
     answerSecretRequest: createEnvironmentRpcCommand(runtime, {

@@ -4035,6 +4035,8 @@
       }
     ]
   ],
+  "5dcf6608d903365e": "Approve each message",
+  "14b8ad63e83e6cae": "The guest can have the agent run commands on this machine in this thread's permission mode, and can approve its prompts.",
   "12ebc88b678d7a97": "Issues cannot be browsed for this host yet.",
   "bee6095ec0820dd2": "Not connected. Add your personal API key to list its issues.",
   "6c9e9697e0097edd": "Not connected. Add your API token to list its issues.",
