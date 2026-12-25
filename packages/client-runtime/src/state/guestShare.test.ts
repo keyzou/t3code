@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { canChooseGuestAccess, canShareWithGuest } from "./guestShare.ts";
+import { canChooseGuestAccess, canShareWithGuest, guestAccessChange } from "./guestShare.ts";
 
 describe("canShareWithGuest", () => {
   it("requires permission and the beta, and respects the environment's Connect policy", () => {
@@ -35,4 +35,10 @@ it("offers no access level on a server without the feature", () => {
   expect(canChooseGuestAccess(environment({ guestShareAccess: true }))).toBe(true);
   expect(canChooseGuestAccess(environment({}))).toBe(false);
   expect(canChooseGuestAccess(undefined)).toBe(false);
+});
+
+it("asks the owner to confirm only when a live link gains access", () => {
+  expect(guestAccessChange("approve", "full")).toBe("confirm");
+  expect(guestAccessChange("full", "approve")).toBe("apply");
+  expect(guestAccessChange("full", "full")).toBe("none");
 });
