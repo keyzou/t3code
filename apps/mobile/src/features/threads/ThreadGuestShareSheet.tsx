@@ -2,12 +2,16 @@ import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, usePreventRemove, type StaticScreenProps } from "@react-navigation/native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  FULL_GUEST_ACCESS_WARNING,
+  GUEST_ACCESS_LEVELS,
+} from "@t3tools/client-runtime/state/guest-share";
+import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { threadErrorText } from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ThreadGuestShare } from "@t3tools/contracts/guestShare";
+import type { GuestShareAccess, ThreadGuestShare } from "@t3tools/contracts/guestShare";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import * as DateTime from "effect/DateTime";
 import { useMemo, useState } from "react";
@@ -19,6 +23,9 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
+import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
+import { ListSection } from "../../components/ui/ListSection";
+import { Notice } from "../../components/ui/Notice";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { useDeadlinePassed } from "../../lib/clock";
@@ -28,6 +35,7 @@ import { serverEnvironment } from "../../state/server";
 import { environmentThreadDetails } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useThreadGuestShare } from "./ThreadGuestShareBar";
+import { useCanChooseGuestAccess } from "./useCanShareWithGuest";
 
 const TITLE = msg("Share with guest");
 const COPY_FEEDBACK_DURATION_MS = 1200;
@@ -73,6 +81,8 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
   const createGuestShare = useAtomCommand(serverEnvironment.createGuestShare, {
     reportFailure: false,
   });
+  const canChooseAccess = useCanChooseGuestAccess(environmentId);
+  const [access, setAccess] = useState<GuestShareAccess>("approve");
   const [state, setState] = useState<CreateState>({ status: "idle" });
   const [copiedAtMs, setCopiedAtMs] = useState<number | null>(null);
   const copyFeedbackEnded = useDeadlinePassed(
@@ -90,7 +100,10 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
       return;
     }
     setState({ status: "creating" });
-    const result = await createGuestShare({ environmentId, input: { threadId } });
+    const result = await createGuestShare({
+      environmentId,
+      input: { threadId, ...(canChooseAccess ? { access } : {}) },
+    });
     if (result._tag === "Success") {
       setState({ status: "created", url: result.value.url, share: result.value.share });
       return;
@@ -187,12 +200,39 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
               />
             </View>
             <Text className="min-w-0 flex-1 text-sm leading-normal text-foreground-secondary">
-              <T>
-                The guest sees the thread as you do, including command output and the agent's
-                reasoning. Each message they send waits for you.
-              </T>
+              {canChooseAccess ? (
+                <T>
+                  The guest sees the thread as you do, including command output and the agent's
+                  reasoning.
+                </T>
+              ) : (
+                <T>
+                  The guest sees the thread as you do, including command output and the agent's
+                  reasoning. Each message they send waits for you.
+                </T>
+              )}
             </Text>
           </View>
+          {canChooseAccess ? (
+            <ListSection title={gt`Guest access`} separated>
+              {GUEST_ACCESS_LEVELS.map((level) => (
+                <ListChoiceRow
+                  key={level.access}
+                  label={m(level.label)}
+                  selected={level.access === access}
+                  disabled={creating}
+                  onPress={() => setAccess(level.access)}
+                />
+              ))}
+            </ListSection>
+          ) : null}
+          {canChooseAccess && access === "full" ? (
+            <Notice
+              tone="warning"
+              icon="exclamationmark.triangle"
+              message={m(FULL_GUEST_ACCESS_WARNING)}
+            />
+          ) : null}
           <View className="gap-1.5">
             {!threadLoaded ? (
               <Text className="text-sm text-foreground-muted">

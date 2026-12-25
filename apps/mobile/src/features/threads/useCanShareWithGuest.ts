@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
+import { canChooseGuestAccess, canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
@@ -13,5 +13,12 @@ export function useCanShareWithGuest(environmentId: EnvironmentId | null): boole
   const permitted = useAtomValue(serverEnvironment.createGuestShare.permissionAtom(environmentId));
   return useAtomValue(environmentServerConfigsAtom, (configs) =>
     canShareWithGuest(permitted, environmentId === null ? undefined : configs.get(environmentId)),
+  );
+}
+
+/** Whether this environment's server knows guest access levels. */
+export function useCanChooseGuestAccess(environmentId: EnvironmentId): boolean {
+  return useAtomValue(environmentServerConfigsAtom, (configs) =>
+    canChooseGuestAccess(configs.get(environmentId)),
   );
 }
