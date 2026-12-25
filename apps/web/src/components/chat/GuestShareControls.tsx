@@ -32,6 +32,7 @@ import { useEnvironmentScope } from "~/state/session";
 import { environmentThreadDetails, threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { cn } from "~/lib/utils";
+import { POP_DIRECTIONAL_ISOLATE, textDirectionIsolate } from "~/textDirection";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { DialogWindow } from "../DialogWindow";
 import { Alert, AlertDescription } from "../ui/alert";
@@ -371,9 +372,10 @@ function GuestShareStatus({ share }: { readonly share: ThreadGuestShare }) {
     );
   }
   return (
-    <span dir="auto" className="min-w-0 shrink-[9999] truncate">
+    // Isolated, so a right-to-left name cannot reorder the sentence around it.
+    <span className="min-w-0 shrink-[9999] truncate">
       {share.guestName !== null
-        ? gt`${{ guestName: share.guestName }} is a guest`
+        ? gt`${{ guestName: `${textDirectionIsolate(share.guestName)}${share.guestName}${POP_DIRECTIONAL_ISOLATE}` }} is a guest`
         : gt`Guest link active`}
     </span>
   );
