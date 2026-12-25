@@ -8,7 +8,7 @@ Share a single thread with a teammate in their browser—no account required. Gu
 - Link the host to [T3 Connect](./remote-access.md) and keep it online while the guest uses the link.
 
 1. Open the thread's menu (or command palette / mobile long-press) and choose **Share with guest**.
-2. Pick an [access level](#access-levels) (on web and desktop), then create the link.
+2. Pick an [access level](#access-levels), then create the link.
 3. Send the copied link to one person (works in one browser and expires after 24 hours).
 
 Choose **Stop sharing** anytime to revoke immediately. Archiving the thread, generating a new link, or unlinking T3 Connect also ends the link.
@@ -18,7 +18,7 @@ Choose **Stop sharing** anytime to revoke immediately. Archiving the thread, gen
 - **Approve each message** (the default): guest messages appear at the end of the thread (**Request** in the sidebar). Choose **Send** to run one as a normal turn (in the thread's current permission mode—review text and files first) or **Dismiss**.
 - **Full access**: guest messages run right away under the guest's name, or queue behind the current turn, without asking you. The guest can have the agent run commands on your machine in the thread's permission mode, so only give it to someone you would let use that machine.
 
-Change the level of a live link from the thread's header on web and desktop; the link stays the same and the guest's page updates. The new level applies to messages sent after the change: messages already waiting still wait for you, and work already running continues.
+Change the level of a live link from the thread's header on web and desktop, or above the composer on mobile; the link stays the same and the guest's page updates. The new level applies to messages sent after the change: messages already waiting still wait for you, and work already running continues.
 
 ## What guests can see and attach
 
