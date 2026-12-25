@@ -730,7 +730,7 @@ function GuestComposer({
   // draft goes out again under the same id.
   const unsent = useRef<{
     readonly id: string;
-    readonly text: string;
+    readonly textEdit: number;
     readonly files: ReadonlyArray<StagedFile>;
   } | null>(null);
   const { resolvedTheme } = useTheme();
@@ -754,9 +754,9 @@ function GuestComposer({
     const sentFiles = files;
     const sentTextEdit = textEdits.current;
     const submission =
-      unsent.current?.text === trimmed && unsent.current.files === sentFiles
+      unsent.current?.textEdit === sentTextEdit && unsent.current.files === sentFiles
         ? unsent.current
-        : { id: randomUUID(), text: trimmed, files: sentFiles };
+        : { id: randomUUID(), textEdit: sentTextEdit, files: sentFiles };
     const form = new FormData();
     form.append("shareId", shareId);
     form.append("submissionId", submission.id);

@@ -501,18 +501,20 @@ describe("GuestPage", () => {
     await expect.element(screen.getByText("Could not reach the server.")).toBeVisible();
     await send(2);
     await expect.element(screen.getByRole("button", { name: "Send" })).toBeEnabled();
-    await userEvent.fill(composer, "Edited");
+    // The first try may have arrived, so the same words typed again are a new message.
+    await userEvent.clear(composer);
+    await userEvent.fill(composer, "Draft");
     online = true;
     await send(3);
     await expect.element(composer).toHaveValue("");
-    await userEvent.fill(composer, "Edited");
+    await userEvent.fill(composer, "Draft");
     await send(4);
 
-    expect(posted.map(([text]) => text)).toEqual(["Draft", "Draft", "Edited", "Edited"]);
-    const [first, retry, edited, next] = posted.map(([, id]) => id);
+    expect(posted.map(([text]) => text)).toEqual(["Draft", "Draft", "Draft", "Draft"]);
+    const [first, retry, retyped, next] = posted.map(([, id]) => id);
     expect(first).toMatch(/^[0-9a-f-]{36}$/);
     expect(retry).toBe(first);
-    expect(new Set([first, edited, next]).size).toBe(3);
+    expect(new Set([first, retyped, next]).size).toBe(3);
   });
 
   it("loads earlier guest turns past notifications until reaching the earlier user message", async () => {
