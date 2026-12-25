@@ -1,9 +1,10 @@
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { GuestRedeemRequest } from "./guestShare.ts";
+import { GuestRedeemRequest, guestShareAccess, ThreadGuestShare } from "./guestShare.ts";
 
 const isRedeem = Schema.is(GuestRedeemRequest);
+const decodeShare = Schema.decodeSync(ThreadGuestShare);
 
 describe("GuestRedeemRequest", () => {
   it("accepts a one-line name and rejects names that break the attribution line", () => {
@@ -19,4 +20,16 @@ describe("GuestRedeemRequest", () => {
       expect(isRedeem({ credential: "invite", name })).toBe(false);
     }
   });
+});
+
+it("older shares keep approval", () => {
+  const stored = decodeShare({
+    id: "share",
+    host: "env.t3.test",
+    createdAt: "2026-12-24T10:00:00.000Z",
+    expiresAt: "2026-12-25T10:00:00.000Z",
+    guestName: "Sam",
+    messages: [],
+  });
+  expect(guestShareAccess(stored)).toBe("approve");
 });

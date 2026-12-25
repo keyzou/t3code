@@ -11,6 +11,8 @@ import {
   GuestShareCreateError,
   type GuestShareCreateInput,
   type GuestShareCreateResult,
+  GuestShareSetAccessError,
+  type GuestShareSetAccessInput,
   type GuestRedeemRequest,
   type GuestSubmitRequest,
 } from "@t3tools/contracts/guestShare";
@@ -61,6 +63,7 @@ import {
   THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
 } from "../orchestration-v2/threadHistoryPaging.ts";
 import { coalesceThreadLiveStream } from "../orchestration-v2/ThreadLiveEventCoalescer.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import {
   boundedSnapshotResponseFields,
   withLiveTextDeltas,
@@ -163,6 +166,10 @@ export class GuestShareService extends Context.Service<
     readonly create: (
       input: GuestShareCreateInput,
     ) => Effect.Effect<GuestShareCreateResult, GuestShareCreateError>;
+    /** Changes what a live link's guest may do. The link and the guest's page stay the same. */
+    readonly setAccess: (
+      input: GuestShareSetAccessInput,
+    ) => Effect.Effect<void, GuestShareSetAccessError>;
     /** Spends an invite and returns the session token for the guest's cookie. */
     readonly redeem: (
       request: GuestRedeemRequest,
@@ -261,6 +268,7 @@ const guestTurnItemRow = <Row extends { readonly item: OrchestrationV2TurnItem }
 const make = Effect.gen(function* () {
   const observe = yield* HistoryReads.HistoryReads;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const threads = yield* ThreadManagement.ThreadManagementService;
   const commandOutputs = yield* CommandOutputHub.CommandOutputHub;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -352,9 +360,9 @@ const make = Effect.gen(function* () {
   );
 
   const dispatchGuestCommand = (
-    command: Parameters<Orchestrator.OrchestratorV2["Service"]["dispatch"]>[0],
+    command: Parameters<ThreadManagement.ThreadManagementService["Service"]["dispatch"]>[0],
   ) =>
-    orchestrator.dispatch(command).pipe(
+    threads.dispatch(command).pipe(
       Effect.mapError(
         (error) =>
           new GuestShareAccessError({
@@ -417,6 +425,7 @@ const make = Effect.gen(function* () {
         shareId,
         host,
         expiresAt,
+        ...(input.access === undefined ? {} : { access: input.access }),
       })
       .pipe(
         // oxlint-disable-next-line t3code/require-error-cause -- RPC wire error that carries only a reason code clients match on
@@ -431,6 +440,26 @@ const make = Effect.gen(function* () {
     }
     const credential = yield* signInvite(shareId);
     return { url: `https://${host}/guest#${credential}`, share: thread.guestShare };
+  });
+
+  const setAccess = Effect.fn("GuestShareService.setAccess")(function* (
+    input: GuestShareSetAccessInput,
+  ) {
+    yield* orchestrator
+      .dispatch({
+        type: "thread.guest-share.access.set",
+        commandId: yield* commandId("access"),
+        ...input,
+      })
+      .pipe(
+        Effect.mapError(
+          (error) =>
+            new GuestShareSetAccessError({
+              reason:
+                "cause" in error && error.cause === GUEST_FAILURE.inactive ? "inactive" : "failed",
+            }),
+        ),
+      );
   });
 
   const redeem = Effect.fn("GuestShareService.redeem")(function* (request: GuestRedeemRequest) {
@@ -526,15 +555,23 @@ const make = Effect.gen(function* () {
       return yield* new GuestShareAccessError({ reason: "empty" });
     }
     const attachments = yield* storeUploads(thread.id, uploads);
+    const submitId = yield* commandId("submit");
     yield* dispatchGuestCommand({
       type: "thread.guest-message.submit",
-      commandId: yield* commandId("submit"),
+      commandId: submitId,
       threadId: thread.id,
       shareId: share.id,
       guestMessageId: GuestMessageId.make(yield* random.uuidV4()),
       text: request.text,
       ...(attachments.length === 0 ? {} : { attachments }),
-    }).pipe(Effect.onError(() => removeStored(attachments)));
+    }).pipe(
+      // A dispatch can also fail after its commit, when the turn already has the files.
+      Effect.onError(() =>
+        Effect.flatMap(threads.hasAcceptedReceipt(submitId), (accepted) =>
+          accepted ? Effect.void : removeStored(attachments),
+        ),
+      ),
+    );
     yield* analytics.record("feature.used", {
       feature: "guest_message.submit",
       variant: attachments.length === 0 ? "text_only" : "with_files",
@@ -918,6 +955,7 @@ const make = Effect.gen(function* () {
 
   return GuestShareService.of({
     create,
+    setAccess,
     redeem,
     check,
     submit,

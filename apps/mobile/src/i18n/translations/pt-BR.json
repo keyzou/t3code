@@ -4068,6 +4068,8 @@
       }
     ]
   ],
+  "5dcf6608d903365e": "Aprovar cada mensagem",
+  "14b8ad63e83e6cae": "O convidado pode fazer o agente executar comandos nesta máquina no modo de permissão desta thread e pode aprovar as solicitações dele.",
   "12ebc88b678d7a97": "Ainda não é possível navegar pelas issues deste host.",
   "bee6095ec0820dd2": "Não conectado. Adicione sua chave de API pessoal para listar as issues.",
   "6c9e9697e0097edd": "Não conectado. Adicione seu token de API para listar as issues.",

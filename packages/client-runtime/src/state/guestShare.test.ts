@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { canShareWithGuest } from "./guestShare.ts";
+import { canChooseGuestAccess, canShareWithGuest } from "./guestShare.ts";
 
 describe("canShareWithGuest", () => {
   it("requires permission and the beta, and respects the environment's Connect policy", () => {
@@ -26,4 +26,13 @@ describe("canShareWithGuest", () => {
       }),
     ).toBe(true);
   });
+});
+
+it("offers no access level on a server without the feature", () => {
+  const environment = (capabilities: { readonly guestShareAccess?: boolean }) => ({
+    environment: { capabilities },
+  });
+  expect(canChooseGuestAccess(environment({ guestShareAccess: true }))).toBe(true);
+  expect(canChooseGuestAccess(environment({}))).toBe(false);
+  expect(canChooseGuestAccess(undefined)).toBe(false);
 });

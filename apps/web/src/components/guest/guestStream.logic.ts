@@ -31,7 +31,7 @@ export interface GuestStreamState extends ThreadStreamState {
   readonly view: GuestShareView | null;
   readonly ended: boolean;
   /**
-   * Messages this page saw waiting that have no transcript row yet. Survives reconnects, and a
+   * Messages this page saw waiting or arriving that have no transcript row yet. Survives reconnects, and a
    * message leaves once its row arrives, so a later bounded snapshot cannot bring it back.
    */
   readonly awaitingRowIds: ReadonlySet<GuestMessageId>;
@@ -47,13 +47,24 @@ export const initialGuestStreamState: GuestStreamState = {
 const guestMessageIdOf = (item: OrchestrationV2TurnItem) =>
   item.type === "user_message" ? item.context?.guest?.guestMessageId : undefined;
 
-function withPendingFrom(
+/**
+ * Messages that wait for the owner, and those a full access guest just sent: they are never
+ * pending, and one queued behind a run gets its row only when its turn starts. In the first view
+ * a sent message may be old history, so only one that was not there before counts.
+ */
+function withWaitingFrom(
   awaiting: ReadonlySet<GuestMessageId>,
+  previous: GuestShareView | null,
   view: GuestShareView,
 ): ReadonlySet<GuestMessageId> {
-  const pending = view.messages.filter((message) => message.status === "pending");
-  if (pending.every((message) => awaiting.has(message.id))) return awaiting;
-  return new Set([...awaiting, ...pending.map((message) => message.id)]);
+  const known = new Set(previous?.messages.map((message) => message.id));
+  const waiting = view.messages.filter(
+    (message) =>
+      message.status === "pending" ||
+      (previous !== null && message.status === "sent" && !known.has(message.id)),
+  );
+  if (waiting.every((message) => awaiting.has(message.id))) return awaiting;
+  return new Set([...awaiting, ...waiting.map((message) => message.id)]);
 }
 
 /** A snapshot keeps each queued run's message, so a page opened while one waits learns of it. */
@@ -134,7 +145,7 @@ export function applyGuestStreamEvent(
       return {
         ...state,
         view: event.view,
-        awaitingRowIds: withPendingFrom(state.awaitingRowIds, event.view),
+        awaitingRowIds: withWaitingFrom(state.awaitingRowIds, state.view, event.view),
       };
     case "thread": {
       const next = applyThreadStreamItem(state, event.item);

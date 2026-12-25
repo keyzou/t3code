@@ -123,6 +123,7 @@ const view: GuestShareView = {
   title: "Fix login",
   guestName: "Sam",
   expiresAt: "2026-10-24T10:00:00.000Z",
+  access: "approve",
   messages: [],
   model: { driver: ProviderDriverKind.make("codex"), name: "GPT-5.4", shortName: "5.4" },
 };
@@ -238,6 +239,36 @@ describe("GuestPage", () => {
     expect(socket).not.toHaveBeenCalled();
     // The composer names the thread's model, as the owner's does, with nothing to pick.
     await expect.element(screen.getByLabelText("Model: GPT-5.4")).toBeVisible();
+  });
+
+  it("the guest page follows its access level", async () => {
+    using _page = visit(`/guest?share=${SHARE_ID}`);
+    const sources: Array<EventTarget> = [];
+    using _stream = vi
+      .spyOn(window, "EventSource")
+      .mockImplementation(
+        fakeEventSource(opening([run("run-1", 1, "completed")], items), sources) as never,
+      );
+    await using screen = await render(<GuestPage />);
+    const setAccess = (access: GuestShareView["access"]) =>
+      act(() =>
+        sources[0]!.dispatchEvent(
+          new MessageEvent("message", {
+            data: encodeEvent({ type: "view", view: { ...view, access } }),
+          }),
+        ),
+      );
+
+    await expect.element(screen.getByText("The owner approves each message")).toBeVisible();
+    await setAccess("full");
+    await expect
+      .element(screen.getByText("Full access: your messages run without approval"))
+      .toBeVisible();
+    await expect
+      .element(screen.getByText("The owner approves each message"))
+      .not.toBeInTheDocument();
+    await setAccess("approve");
+    await expect.element(screen.getByText("The owner approves each message")).toBeVisible();
   });
 
   it("sends attached files with the message, as form data", async () => {

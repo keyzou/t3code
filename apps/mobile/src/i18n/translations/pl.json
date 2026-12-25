@@ -4336,6 +4336,8 @@
       }
     ]
   ],
+  "5dcf6608d903365e": "Zatwierdzaj każdą wiadomość",
+  "14b8ad63e83e6cae": "Gość może zlecać agentowi uruchamianie poleceń na tym komputerze w trybie uprawnień tego wątku i może zatwierdzać jego prośby.",
   "12ebc88b678d7a97": "Zgłoszeń nie można jeszcze przeglądać dla tego hosta.",
   "bee6095ec0820dd2": "Nie połączono. Dodaj swój osobisty klucz API, aby wyświetlić jego zgłoszenia.",
   "6c9e9697e0097edd": "Nie połączono. Dodaj swój token API, aby wyświetlić jego zgłoszenia.",

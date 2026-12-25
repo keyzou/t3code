@@ -1,5 +1,7 @@
+import type { GuestShareAccess } from "@t3tools/contracts/guestShare";
 import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
 import type { ServerConfig } from "@t3tools/contracts/server";
+import { msg, type Msg } from "gt-i18n";
 
 /**
  * Whether an environment offers "Share with guest": the user may create links there, and its
@@ -21,3 +23,31 @@ export function canShareWithGuest(
     managedCapabilityDenial(config.managedPolicy, "connect") === undefined
   );
 }
+
+/** Whether this server knows access levels. An older one has every guest message wait. */
+export const canChooseGuestAccess = (
+  config:
+    | {
+        readonly environment: {
+          readonly capabilities: Pick<
+            ServerConfig["environment"]["capabilities"],
+            "guestShareAccess"
+          >;
+        };
+      }
+    | undefined,
+) => config?.environment.capabilities.guestShareAccess === true;
+
+/** The access levels in the order an owner picks from. */
+export const GUEST_ACCESS_LEVELS: ReadonlyArray<{
+  readonly access: GuestShareAccess;
+  readonly label: string | Msg;
+}> = [
+  { access: "approve", label: msg("Approve each message") },
+  { access: "full", label: msg("Full access") },
+];
+
+/** Shown whenever an owner picks full access, on a new link or a live one. */
+export const FULL_GUEST_ACCESS_WARNING = msg(
+  "The guest can have the agent run commands on this machine in this thread's permission mode, and can approve its prompts.",
+);

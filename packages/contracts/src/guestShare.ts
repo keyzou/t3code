@@ -40,6 +40,13 @@ export const ThreadGuestMessage = Schema.Struct({
 });
 export type ThreadGuestMessage = typeof ThreadGuestMessage.Type;
 
+/**
+ * What the guest may do. `approve`: messages wait for the owner. `full`: messages run at once.
+ * The orchestrator reads it again when it runs a guest's command, so a lowered level wins.
+ */
+export const GuestShareAccess = Schema.Literals(["approve", "full"]);
+export type GuestShareAccess = typeof GuestShareAccess.Type;
+
 export const ThreadGuestShare = Schema.Struct({
   id: GuestShareId,
   /** The T3 Connect tunnel hostname the link points at. Guest routes require it to still serve. */
@@ -49,13 +56,22 @@ export const ThreadGuestShare = Schema.Struct({
   /** Set once, when the guest redeems the link. */
   guestName: Schema.NullOr(TrimmedNonEmptyString),
   messages: Schema.Array(ThreadGuestMessage),
+  /** Absent on older shares; read it with `guestShareAccess`. */
+  access: Schema.optional(GuestShareAccess),
 });
 export type ThreadGuestShare = typeof ThreadGuestShare.Type;
+
+export const guestShareAccess = (share: Pick<ThreadGuestShare, "access">): GuestShareAccess =>
+  share.access ?? "approve";
 
 export const pendingGuestMessageCount = (share: ThreadGuestShare | null | undefined): number =>
   share?.messages.filter((message) => message.status === "pending").length ?? 0;
 
-export const GuestShareCreateInput = Schema.Struct({ threadId: ThreadId });
+export const GuestShareCreateInput = Schema.Struct({
+  threadId: ThreadId,
+  /** Defaults to `approve`. Older servers ignore it; see the `guestShareAccess` capability. */
+  access: Schema.optional(GuestShareAccess),
+});
 export type GuestShareCreateInput = typeof GuestShareCreateInput.Type;
 
 export const GuestShareCreateResult = Schema.Struct({
@@ -86,6 +102,28 @@ export class GuestShareCreateError extends Schema.TaggedError<GuestShareCreateEr
 ) {
   override get message(): string {
     return GUEST_SHARE_CREATE_MESSAGES[this.reason];
+  }
+}
+
+/** Names the share the caller saw, so a stale dialog cannot change the link that replaced it. */
+export const GuestShareSetAccessInput = Schema.Struct({
+  threadId: ThreadId,
+  shareId: GuestShareId,
+  access: GuestShareAccess,
+});
+export type GuestShareSetAccessInput = typeof GuestShareSetAccessInput.Type;
+
+const GUEST_SHARE_SET_ACCESS_MESSAGES = {
+  inactive: "This guest link has ended or was replaced.",
+  failed: "Failed to change what the guest can do.",
+} as const;
+
+export class GuestShareSetAccessError extends Schema.TaggedError<GuestShareSetAccessError>()(
+  "GuestShareSetAccessError",
+  { reason: Schema.Literals(["inactive", "failed"]) },
+) {
+  override get message(): string {
+    return GUEST_SHARE_SET_ACCESS_MESSAGES[this.reason];
   }
 }
 

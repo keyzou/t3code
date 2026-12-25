@@ -437,7 +437,7 @@ function NameForm({
           <T context="verb, join a shared thread">Join</T>
         </Button>
         <p className="text-xs text-muted-foreground">
-          <T>The owner sees your name and approves each message before the agent gets it.</T>
+          <T>The owner sees your name with each message you send.</T>
         </p>
       </form>
     </main>
@@ -446,7 +446,7 @@ function NameForm({
 
 /** The owner's timeline, read-only, with the guest's own messages and composer below it. */
 function GuestThread({
-  view: { shareId, title, expiresAt, messages, model },
+  view: { shareId, title, expiresAt, messages, model, access },
   projection,
   awaitingRowIds,
   historyControls,
@@ -507,7 +507,12 @@ function GuestThread({
           >
             {({ scrollToEnd }) => (
               <div className={cn(LANE, "shrink-0 pb-4")}>
-                <GuestComposer shareId={shareId} model={model} onSent={scrollToEnd} />
+                <GuestComposer
+                  shareId={shareId}
+                  model={model}
+                  access={access}
+                  onSent={scrollToEnd}
+                />
               </div>
             )}
           </ReadOnlyThreadTimeline>
@@ -624,10 +629,12 @@ function StagedImage({ file }: { readonly file: File }) {
 function GuestComposer({
   shareId,
   model,
+  access,
   onSent,
 }: {
   readonly shareId: GuestShareView["shareId"];
   readonly model: GuestThreadModel;
+  readonly access: GuestShareView["access"];
   /** The guest's own message comes into view even if they had scrolled up, as the owner's does. */
   readonly onSent: () => void;
 }) {
@@ -794,7 +801,9 @@ function GuestComposer({
           </p>
         ) : (
           <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-            <T>The owner approves each message</T>
+            {access === "full"
+              ? gt`Full access: your messages run without approval`
+              : gt`The owner approves each message`}
           </p>
         )}
         <button
