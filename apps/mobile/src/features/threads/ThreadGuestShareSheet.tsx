@@ -102,7 +102,7 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
     setState({ status: "creating" });
     const result = await createGuestShare({
       environmentId,
-      input: { threadId, access },
+      input: { threadId, ...(canChooseAccess ? { access } : {}) },
     });
     if (result._tag === "Success") {
       setState({ status: "created", url: result.value.url, share: result.value.share });
@@ -200,10 +200,17 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
               />
             </View>
             <Text className="min-w-0 flex-1 text-sm leading-normal text-foreground-secondary">
-              <T>
-                The guest sees the thread as you do, including command output and the agent's
-                reasoning. Each message they send waits for you.
-              </T>
+              {canChooseAccess ? (
+                <T>
+                  The guest sees the thread as you do, including command output and the agent's
+                  reasoning.
+                </T>
+              ) : (
+                <T>
+                  The guest sees the thread as you do, including command output and the agent's
+                  reasoning. Each message they send waits for you.
+                </T>
+              )}
             </Text>
           </View>
           {canChooseAccess ? (

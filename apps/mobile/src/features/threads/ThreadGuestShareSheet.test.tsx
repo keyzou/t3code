@@ -175,10 +175,13 @@ it("creates a link that waits for approval unless the owner picks full access", 
     act(async () =>
       [...container.querySelectorAll("button")].find((it) => it.textContent === label)!.click(),
     );
-  try {
-    await act(async () =>
+  const renderSheet = () =>
+    act(async () =>
       root.render(<ThreadGuestShareSheet route={{ params: { environmentId, threadId } }} />),
     );
+  try {
+    await renderSheet();
+    expect(container.textContent).not.toContain("waits for you");
     expect(container.querySelector("[aria-checked=true]")?.textContent).toBe(
       "Approve each message",
     );
@@ -195,6 +198,13 @@ it("creates a link that waits for approval unless the owner picks full access", 
       environmentId,
       input: { threadId, access: "full" },
     });
+    // An older server drops the level, so the link must not look like it has one.
+    server.configs.value.set("test", { environment: { capabilities: {} } });
+    await renderSheet();
+    expect(container.textContent).toContain("Each message they send waits for you.");
+    expect(container.textContent).not.toContain("Full access");
+    await press("Create link");
+    expect(created.command).toHaveBeenLastCalledWith({ environmentId, input: { threadId } });
   } finally {
     act(() => root.unmount());
     vi.unstubAllGlobals();
