@@ -12,7 +12,8 @@ model.
 - **`access:write` hands out what the session holds and revokes anything.** Every route that
   returns a credential to the caller requires `access:write` and every scope that credential
   carries: a pairing link, an MCP sign-in approval, a link code from a linked environment, and a
-  guest link (which reads a thread). Revoking is not capped by the caller's scopes. Admitting a
+  guest link (`orchestration:read`, plus `orchestration:operate` at full access, because the guest
+  then runs the agent). Revoking is not capped by the caller's scopes. Admitting a
   T3 Connect device is not delegation; see [T3 Connect](./06_t3-connect.md).
 - **Why the default grant includes management scopes.** `terminal:operate` and
   `orchestration:operate` already grant OS-user execution (which can invoke `t3 auth session issue`),
@@ -61,9 +62,9 @@ model.
   so a guest route must narrow it first: it names the prompt or run in the shared thread, never
   offers `acceptAlways`, which outlives the link, and carries the guest's name so an answer sent as
   a message is neither the owner's words nor a slash command. Raising the level needs
-  `access:write`, like creating a link, because it lets the guest drive the agent. Guest routes also
-  require T3 Connect to still serve the link's hostname (never rely on the request `Host` header
-  alone).
+  the same scopes as creating a full access link; lowering it needs no `orchestration:operate`, so
+  an owner who cannot run the agent can still take that away from a guest. Guest routes also require
+  T3 Connect to still serve the link's hostname (never rely on the request `Host` header alone).
 - **MCP clients (`mcp-client`) are a separate audience.** Outside agents authenticate on `/mcp` via
   PKCE OAuth ([McpOAuth](../../apps/server/src/auth/McpOAuth.ts)), with stateless client
   registration so unauthenticated callers cannot grow server state. Users grant read-only access or

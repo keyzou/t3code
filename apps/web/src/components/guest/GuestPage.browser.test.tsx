@@ -381,7 +381,13 @@ describe("GuestPage", () => {
     await userEvent.keyboard("{Enter}");
     await userEvent.fill(screen.getByRole("textbox", { name: "Type your answer" }), "/logout");
     await userEvent.keyboard("{Enter}");
-    screen.getByRole("button", { name: "Stop generation" }).element().focus();
+    // A draft leaves Stop beside Send, and stopping keeps it.
+    const message = screen.getByRole("textbox", { name: "Message" });
+    await userEvent.fill(message, "Then run it again");
+    const stop = screen.getByRole("button", { name: "Stop generation" });
+    await expect.element(stop).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+    stop.element().focus();
     await userEvent.keyboard("{Enter}");
 
     const route = (path: string) => `/api/guest/${path}?share=${SHARE_ID}`;
@@ -406,6 +412,7 @@ describe("GuestPage", () => {
         [route("stop"), { shareId: SHARE_ID, runId: "run-1" }],
       ]),
     );
+    await expect.element(message).toHaveValue("Then run it again");
     // Answered prompts wait for the stream, so a second press sends nothing.
     await expect.element(approve).toBeDisabled();
     expect(socket).not.toHaveBeenCalled();

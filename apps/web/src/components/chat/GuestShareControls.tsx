@@ -3,6 +3,7 @@ import {
   FULL_GUEST_ACCESS_WARNING,
   GUEST_ACCESS_LEVELS,
   guestAccessChange,
+  offeredGuestAccessLevels,
 } from "@t3tools/client-runtime/state/guest-share";
 import type { EnvironmentThreadStructure } from "@t3tools/client-runtime/state/shell";
 import {
@@ -93,7 +94,12 @@ function GuestShareDialog({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const canChooseAccess = useAtomValue(canChooseGuestAccessAtom(threadRef.environmentId));
+  const hasAccessLevels = useAtomValue(canChooseGuestAccessAtom(threadRef.environmentId));
+  const canGiveFull = useAtomValue(
+    serverEnvironment.createGuestShare.permissionAtom(threadRef.environmentId, { access: "full" }),
+  );
+  const levels = offeredGuestAccessLevels("approve", canGiveFull);
+  const canChooseAccess = hasAccessLevels && levels.length > 0;
   const [access, setAccess] = useState<GuestShareAccess>("approve");
   const activeShare = useThreadGuestShare(threadRef);
   const canCreate = useAtomValue(
@@ -176,7 +182,7 @@ function GuestShareDialog({
                   disabled={state.status === "creating"}
                   onValueChange={(value) => setAccess(value as GuestShareAccess)}
                 >
-                  {GUEST_ACCESS_LEVELS.map((level) => (
+                  {levels.map((level) => (
                     <label key={level.access} className="flex items-center gap-2.5 text-sm">
                       <Radio value={level.access} />
                       {m(level.label)}
@@ -248,6 +254,11 @@ function GuestAccessMenu({
   const permitted = useAtomValue(
     serverEnvironment.setGuestShareAccess.permissionAtom(threadRef.environmentId),
   );
+  const canGiveFull = useAtomValue(
+    serverEnvironment.setGuestShareAccess.permissionAtom(threadRef.environmentId, {
+      access: "full",
+    }),
+  );
   const setGuestShareAccess = useAtomCommand(serverEnvironment.setGuestShareAccess, {
     reportFailure: false,
   });
@@ -255,7 +266,8 @@ function GuestAccessMenu({
   if (expired || !canChooseAccess) return null;
   const current = guestShareAccess(share);
   const label = GUEST_ACCESS_LEVELS.find((level) => level.access === current)?.label;
-  if (!permitted) return <span>{m(label)}</span>;
+  const levels = offeredGuestAccessLevels(current, canGiveFull);
+  if (!permitted || levels.length === 0) return <span>{m(label)}</span>;
 
   const pick = async (access: GuestShareAccess) => {
     const change = guestAccessChange(current, access);
@@ -301,7 +313,7 @@ function GuestAccessMenu({
           value={current}
           onValueChange={(value) => void pick(value as GuestShareAccess)}
         >
-          {GUEST_ACCESS_LEVELS.map((level) => (
+          {levels.map((level) => (
             <MenuRadioItem key={level.access} value={level.access} closeOnClick>
               {m(level.label)}
             </MenuRadioItem>

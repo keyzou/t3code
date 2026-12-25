@@ -3,7 +3,7 @@ import { useNavigation, usePreventRemove, type StaticScreenProps } from "@react-
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   FULL_GUEST_ACCESS_WARNING,
-  GUEST_ACCESS_LEVELS,
+  offeredGuestAccessLevels,
 } from "@t3tools/client-runtime/state/guest-share";
 import {
   isAtomCommandInterrupted,
@@ -81,7 +81,12 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
   const createGuestShare = useAtomCommand(serverEnvironment.createGuestShare, {
     reportFailure: false,
   });
-  const canChooseAccess = useCanChooseGuestAccess(environmentId);
+  const hasAccessLevels = useCanChooseGuestAccess(environmentId);
+  const canGiveFull = useAtomValue(
+    serverEnvironment.createGuestShare.permissionAtom(environmentId, { access: "full" }),
+  );
+  const levels = offeredGuestAccessLevels("approve", canGiveFull);
+  const canChooseAccess = hasAccessLevels && levels.length > 0;
   const [access, setAccess] = useState<GuestShareAccess>("approve");
   const [state, setState] = useState<CreateState>({ status: "idle" });
   const [copiedAtMs, setCopiedAtMs] = useState<number | null>(null);
@@ -215,7 +220,7 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
           </View>
           {canChooseAccess ? (
             <ListSection title={gt`Guest access`} separated>
-              {GUEST_ACCESS_LEVELS.map((level) => (
+              {levels.map((level) => (
                 <ListChoiceRow
                   key={level.access}
                   label={m(level.label)}

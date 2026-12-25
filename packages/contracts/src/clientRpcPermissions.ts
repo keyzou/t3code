@@ -13,6 +13,7 @@ import {
   type AuthEnvironmentScope,
   mcpClientScopes,
 } from "./auth.ts";
+import { GuestShareCreateInput } from "./guestShare.ts";
 import { PeerLinkLinkPairingInput } from "./peerLink.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 import { WS_METHODS } from "./rpc.ts";
@@ -124,6 +125,9 @@ export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 
 const decodePrepareThread = Schema.decodeUnknownSync(GitPreparePullRequestThreadInput);
 const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);
+const decodeGuestAccess = Schema.decodeUnknownSync(
+  Schema.Struct({ access: GuestShareCreateInput.fields.access }),
+);
 const decodeLinkPairing = Schema.decodeUnknownSync(PeerLinkLinkPairingInput);
 
 export function clientRpcRequiredScopes(
@@ -149,7 +153,11 @@ export function clientRpcRequiredScopes(
     return [AuthAccessWriteScope, ...held];
   }
   if (method === WS_METHODS.guestShareCreate || method === WS_METHODS.guestShareSetAccess) {
-    return [AuthAccessWriteScope, AuthOrchestrationReadScope];
+    const scopes = [AuthAccessWriteScope, AuthOrchestrationReadScope];
+    // A full access guest runs the agent, so the owner who allows it must be able to.
+    return input !== undefined && decodeGuestAccess(input).access === "full"
+      ? [...scopes, AuthOrchestrationOperateScope]
+      : scopes;
   }
   // Checking a secret source resolves a caller-named reference and applies it to providers.
   if (method === WS_METHODS.serverCheckSecretSource) {
