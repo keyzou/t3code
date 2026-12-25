@@ -1,7 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, usePreventRemove, type StaticScreenProps } from "@react-navigation/native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { GUEST_ACCESS_LEVELS } from "@t3tools/client-runtime/state/guest-share";
+import {
+  FULL_GUEST_ACCESS_WARNING,
+  GUEST_ACCESS_LEVELS,
+} from "@t3tools/client-runtime/state/guest-share";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -22,6 +25,7 @@ import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListSection } from "../../components/ui/ListSection";
+import { Notice } from "../../components/ui/Notice";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { useDeadlinePassed } from "../../lib/clock";
@@ -214,6 +218,13 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
                 />
               ))}
             </ListSection>
+          ) : null}
+          {canChooseAccess && access === "full" ? (
+            <Notice
+              tone="warning"
+              icon="exclamationmark.triangle"
+              message={m(FULL_GUEST_ACCESS_WARNING)}
+            />
           ) : null}
           <View className="gap-1.5">
             {!threadLoaded ? (

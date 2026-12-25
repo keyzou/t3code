@@ -1,3 +1,4 @@
+import { FULL_GUEST_ACCESS_WARNING } from "@t3tools/client-runtime/state/guest-share";
 import { EnvironmentId, GuestShareId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ThreadGuestShare } from "@t3tools/contracts/guestShare";
 import * as Cause from "effect/Cause";
@@ -185,6 +186,14 @@ it("creates a link that waits for approval unless the owner picks full access", 
     expect(created.command).toHaveBeenLastCalledWith({
       environmentId,
       input: { threadId, access: "approve" },
+    });
+    expect(container.textContent).not.toContain(FULL_GUEST_ACCESS_WARNING);
+    await press("Full access");
+    expect(container.textContent).toContain(FULL_GUEST_ACCESS_WARNING);
+    await press("Create link");
+    expect(created.command).toHaveBeenLastCalledWith({
+      environmentId,
+      input: { threadId, access: "full" },
     });
   } finally {
     act(() => root.unmount());
