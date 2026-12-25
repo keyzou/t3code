@@ -52,7 +52,7 @@ import {
 import { AuthMcpClientAccess } from "./auth.ts";
 import { AssetImageDimensions } from "./assets.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
-import { GuestShareAccess, ThreadGuestShare } from "./guestShare.ts";
+import { GuestPromptResponse, GuestShareAccess, ThreadGuestShare } from "./guestShare.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
 import { ThreadToolOverrides } from "./agentTools.ts";
@@ -4277,6 +4277,22 @@ const OrchestrationV2InternalCommand = Schema.Union([
     guestMessageId: GuestMessageId,
     text: Schema.String,
     attachments: Schema.optional(Schema.Array(ChatAttachment)),
+  }),
+  // A guest's own click. The server turns each into the owner's command while the link allows it.
+  Schema.Struct({
+    type: Schema.Literal("thread.guest-request.respond"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    shareId: GuestShareId,
+    requestId: RuntimeRequestId,
+    response: GuestPromptResponse,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.guest-run.stop"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    shareId: GuestShareId,
+    runId: RunId,
   }),
   Schema.Struct({
     type: Schema.Literal("thread.workspace.move"),

@@ -14,6 +14,8 @@ import {
   GuestShareSetAccessError,
   type GuestShareSetAccessInput,
   type GuestRedeemRequest,
+  type GuestRespondRequest,
+  type GuestStopRequest,
   type GuestSubmitRequest,
 } from "@t3tools/contracts/guestShare";
 import type { GuestStreamEvent } from "@t3tools/contracts/guestStream";
@@ -111,6 +113,9 @@ const GUEST_ACCESS_MESSAGES = {
   too_large: "Attached files can total up to 10 MB per message.",
   unsupported_file: "This file cannot be attached. Images must be PNG, JPEG, GIF, or WebP.",
   files_busy: GUEST_FAILURE.filesBusy,
+  not_allowed: GUEST_FAILURE.notAllowed,
+  prompt_closed: GUEST_FAILURE.promptClosed,
+  run_ended: GUEST_FAILURE.runEnded,
 } as const;
 
 /** What a guest is told. The message comes from `reason`, never from a cause. */
@@ -130,6 +135,9 @@ export class GuestShareAccessError extends Schema.TaggedError<GuestShareAccessEr
       "too_large",
       "unsupported_file",
       "files_busy",
+      "not_allowed",
+      "prompt_closed",
+      "run_ended",
     ]),
     cause: Schema.optional(Schema.Defect()),
   },
@@ -139,16 +147,17 @@ export class GuestShareAccessError extends Schema.TaggedError<GuestShareAccessEr
   }
 }
 
+const GUEST_FAILURE_REASONS = new Map<unknown, GuestShareAccessError["reason"]>([
+  [GUEST_FAILURE.inactive, "inactive"],
+  [GUEST_FAILURE.used, "used"],
+  [GUEST_FAILURE.busy, "busy"],
+  [GUEST_FAILURE.filesBusy, "files_busy"],
+  [GUEST_FAILURE.notAllowed, "not_allowed"],
+  [GUEST_FAILURE.promptClosed, "prompt_closed"],
+  [GUEST_FAILURE.runEnded, "run_ended"],
+]);
 const guestFailureReason = (cause: unknown): GuestShareAccessError["reason"] =>
-  cause === GUEST_FAILURE.inactive
-    ? "inactive"
-    : cause === GUEST_FAILURE.used
-      ? "used"
-      : cause === GUEST_FAILURE.busy
-        ? "busy"
-        : cause === GUEST_FAILURE.filesBusy
-          ? "files_busy"
-          : "rejected";
+  GUEST_FAILURE_REASONS.get(cause) ?? "rejected";
 
 const SessionClaims = Schema.Struct({
   kind: Schema.Literal("session"),
@@ -184,6 +193,16 @@ export class GuestShareService extends Context.Service<
       session: string,
       request: GuestSubmitRequest,
       uploads: ReadonlyArray<GuestUpload>,
+    ) => Effect.Effect<void, GuestShareAccessError>;
+    /** Answers or dismisses a question, or decides an approval, for a full access guest. */
+    readonly respond: (
+      session: string,
+      request: GuestRespondRequest,
+    ) => Effect.Effect<void, GuestShareAccessError>;
+    /** Stops the run the guest's page shows, as the owner's Stop does. */
+    readonly stop: (
+      session: string,
+      request: GuestStopRequest,
     ) => Effect.Effect<void, GuestShareAccessError>;
     readonly stream: (
       session: string,
@@ -547,20 +566,16 @@ const make = Effect.gen(function* () {
     request: GuestSubmitRequest,
     uploads: ReadonlyArray<GuestUpload>,
   ) {
-    const { thread, share } = yield* authorize(session, "session");
-    if (request.shareId !== share.id) {
-      return yield* new GuestShareAccessError({ reason: "stale_page" });
-    }
+    const target = yield* authorizePage(session, request.shareId);
     if (request.text === "" && uploads.length === 0) {
       return yield* new GuestShareAccessError({ reason: "empty" });
     }
-    const attachments = yield* storeUploads(thread.id, uploads);
+    const attachments = yield* storeUploads(target.threadId, uploads);
     const submitId = yield* commandId("submit");
     yield* dispatchGuestCommand({
       type: "thread.guest-message.submit",
       commandId: submitId,
-      threadId: thread.id,
-      shareId: share.id,
+      ...target,
       guestMessageId: GuestMessageId.make(yield* random.uuidV4()),
       text: request.text,
       ...(attachments.length === 0 ? {} : { attachments }),
@@ -576,6 +591,45 @@ const make = Effect.gen(function* () {
       feature: "guest_message.submit",
       variant: attachments.length === 0 ? "text_only" : "with_files",
     });
+  });
+
+  /** The thread and share a request acts on, when it came from the page of the current link. */
+  const authorizePage = Effect.fnUntraced(function* (session: string, shareId: GuestShareId) {
+    const { thread, share } = yield* authorize(session, "session");
+    if (shareId !== share.id) return yield* new GuestShareAccessError({ reason: "stale_page" });
+    return { threadId: thread.id, shareId };
+  });
+
+  const respond = Effect.fn("GuestShareService.respond")(function* (
+    session: string,
+    { shareId, requestId, response }: GuestRespondRequest,
+  ) {
+    const target = yield* authorizePage(session, shareId);
+    yield* dispatchGuestCommand({
+      type: "thread.guest-request.respond",
+      commandId: yield* commandId("respond"),
+      ...target,
+      requestId,
+      response,
+    });
+    yield* analytics.record("feature.used", {
+      feature: "guest_request.respond",
+      variant: response.type,
+    });
+  });
+
+  const stop = Effect.fn("GuestShareService.stop")(function* (
+    session: string,
+    { shareId, runId }: GuestStopRequest,
+  ) {
+    const target = yield* authorizePage(session, shareId);
+    yield* dispatchGuestCommand({
+      type: "thread.guest-run.stop",
+      commandId: yield* commandId("stop"),
+      ...target,
+      runId,
+    });
+    yield* analytics.record("feature.used", { feature: "guest_run.stop" });
   });
 
   const endsShareFor = (shareId: GuestShareId) => (event: OrchestrationV2DomainEvent) => {
@@ -959,6 +1013,8 @@ const make = Effect.gen(function* () {
     redeem,
     check,
     submit,
+    respond,
+    stop,
     stream,
     render,
     item,

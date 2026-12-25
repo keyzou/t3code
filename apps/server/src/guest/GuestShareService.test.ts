@@ -5,8 +5,11 @@ import {
   CommandId,
   EventId,
   MessageId,
+  NodeId,
   ProjectId,
+  ProviderSessionId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
@@ -14,6 +17,7 @@ import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
 import { GUEST_SHARE_TTL_MS, type GuestShareAccess } from "@t3tools/contracts/guestShare";
 import type { GuestStreamEvent } from "@t3tools/contracts/guestStream";
 import type {
+  OrchestrationV2RuntimeRequest,
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
@@ -1697,4 +1701,113 @@ it.effect("access is decided at dispatch", () =>
       assert.lengthOf(shared.runs, 0);
     }).pipe(Effect.provide(makeLayerTest(hostname)));
   }),
+);
+
+/** The agent waits for an answer or an approval in a thread. */
+const askIn = Effect.fn(function* (
+  threadId: ThreadId,
+  name: string,
+  kind: OrchestrationV2RuntimeRequest["kind"],
+  responseMode: "live" | "message" = "live",
+) {
+  const eventSink = yield* EventSink.EventSinkV2;
+  const now = yield* DateTime.now;
+  const requestId = RuntimeRequestId.make(`request:${name}`);
+  const nodeId = NodeId.make(`node:${name}`);
+  const providerSessionId = ProviderSessionId.make(`provider-session:${threadId}`);
+  const base = { threadId, providerInstanceId: instanceId, occurredAt: now };
+  const itemBase = {
+    id: TurnItemId.make(`item:${name}`),
+    threadId,
+    runId: null,
+    nodeId,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 1,
+    status: "waiting" as const,
+    title: null,
+    startedAt: now,
+    completedAt: null,
+    updatedAt: now,
+    requestId,
+  };
+  yield* eventSink.write({
+    events: [
+      {
+        ...base,
+        id: EventId.make(`event:session:${name}`),
+        type: "provider-session.attached",
+        payload: {
+          id: providerSessionId,
+          driver: adapter.driver,
+          providerInstanceId: instanceId,
+          status: "ready",
+          cwd: "/tmp/guest",
+          model: "gpt-5.1-codex",
+          capabilities: CodexProviderCapabilities,
+          createdAt: now,
+          updatedAt: now,
+          lastError: null,
+        },
+      },
+      {
+        ...base,
+        id: EventId.make(`event:request:${name}`),
+        type: "runtime-request.updated",
+        payload: {
+          id: requestId,
+          nodeId,
+          providerTurnId: null,
+          nativeRequestRef: null,
+          kind,
+          status: "pending",
+          responseCapability:
+            responseMode === "message" ? { type: "message" } : { type: "live", providerSessionId },
+          createdAt: now,
+          resolvedAt: null,
+        },
+      },
+      {
+        ...base,
+        id: EventId.make(`event:item:${name}`),
+        type: "turn-item.updated",
+        payload:
+          kind === "user_input"
+            ? {
+                ...itemBase,
+                type: "user_input_request",
+                questions: [
+                  { id: "color", header: "Color", question: "Which color?", options: [] },
+                ],
+              }
+            : { ...itemBase, type: "approval_request", requestKind: "command", prompt: "rm x" },
+      },
+    ],
+  });
+  return requestId;
+});
+
+const requestIn = Effect.fn(function* (threadId: ThreadId, requestId: RuntimeRequestId) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const { runtimeRequests } = yield* orchestrator.getThreadProjection(threadId);
+  return runtimeRequests.find((request) => request.id === requestId)!;
+});
+
+const answer = (text: string) => ({ type: "answer" as const, answers: { color: text } });
+
+it.effect("full access answers a question", () =>
+  Effect.gen(function* () {
+    const { guestShares, session, shareId } = yield* joinGuest("full");
+    const requestId = yield* askIn(threadId, "color", "user_input");
+    yield* guestShares.respond(session, { shareId, requestId, response: answer("Blue") });
+    const request = yield* requestIn(threadId, requestId);
+    assert.equal(request.status, "resolved");
+    assert.deepEqual(request.answers, { color: "Blue" });
+    // The recorded answer is the guest's, not the owner's.
+    const [message] = (yield* sharedThread).guestMessages;
+    assert.equal(message?.context?.guest?.name, "Sam");
+    assert.equal(message?.text, "Message from guest Sam:\n\nWhich color?\nBlue");
+  }).pipe(Effect.provide(layerTest)),
 );

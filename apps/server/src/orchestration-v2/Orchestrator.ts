@@ -225,11 +225,18 @@ import {
 import { EventSinkV2, type ReactorEventStream } from "./EventSink.ts";
 import {
   decideDirectGuestMessage,
+  decideFullAccessGuest,
   decideGuestMessageSend,
+  GUEST_FAILURE,
+  guestAnswer,
+  guestMayRespond,
+  isStoppableRun,
   guestShareAfterCancelledSend,
   releasedGuestAttachmentIds,
   withoutGuestAttribution,
   decideGuestShareCommand,
+  type GuestActionCommand,
+  type GuestActor,
   type GuestMessageSubmitCommand,
   type GuestShareCommand,
   hasFullGuestAccess,
@@ -525,10 +532,19 @@ type MessageDispatchCommand = Extract<
   OrchestrationV2Command,
   { readonly type: "message.dispatch" }
 > & { readonly guestSubmission?: GuestMessageSubmitCommand };
+/** `guest` is the full access guest who answered, for the answer's record. */
+type RuntimeRequestRespondCommand = Extract<
+  OrchestrationV2Command,
+  { readonly type: "runtime-request.respond" }
+> & { readonly guest?: GuestActor };
 type DispatchCommand =
-  | Exclude<OrchestrationV2ServerCommand, { readonly type: "run.interrupt" | "message.dispatch" }>
+  | Exclude<
+      OrchestrationV2ServerCommand,
+      { readonly type: "run.interrupt" | "message.dispatch" | "runtime-request.respond" }
+    >
   | RunInterruptCommand
-  | MessageDispatchCommand;
+  | MessageDispatchCommand
+  | RuntimeRequestRespondCommand;
 
 export interface OrchestratorV2DispatchResult {
   readonly sequence: number;
@@ -843,6 +859,8 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.guest-share.close":
     case "thread.guest-message.submit":
     case "thread.guest-message.dismiss":
+    case "thread.guest-request.respond":
+    case "thread.guest-run.stop":
     case "thread.settle":
     case "thread.auto-settle":
     case "thread.auto-archive":
@@ -13849,7 +13867,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   const dispatchRuntimeRequestRespond = Effect.fn("Orchestrator.dispatchRuntimeRequestRespond")(
     function* (
-      command: Extract<OrchestrationV2Command, { readonly type: "runtime-request.respond" }>,
+      command: RuntimeRequestRespondCommand,
       events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
       effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     ) {
@@ -14080,6 +14098,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       };
       const emitEvent = emit(events, command);
       const requestNode = context.node;
+      const answerRecord =
+        command.guest === undefined
+          ? { text: replies.join("\n\n") }
+          : guestAnswer(command.guest, command.requestId, replies.join("\n\n"));
       // A live answer already reached the agent; clients fold its record into the question card.
       // Without a stamped responder the answer stays only on the question, not as anyone's message.
       const userReply =
@@ -14095,13 +14117,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               command.createdBy !== undefined
             ? {
                 messageId: MessageId.make(`async-answer:${command.requestId}`),
-                text: replies.join("\n\n"),
+                ...answerRecord,
                 createdBy: command.createdBy,
                 creationSource: command.creationSource ?? "server",
               }
             : undefined;
       if (userReply !== undefined) {
         const { messageId } = userReply;
+        const replyContext = "context" in userReply ? { context: userReply.context } : {};
         // Record the reply for every client without dispatching a prompt to the parent agent.
         yield* emitEvent({
           type: "message.updated",
@@ -14117,6 +14140,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             role: "user",
             text: userReply.text,
             attachments: [],
+            ...replyContext,
             streaming: false,
             createdBy: userReply.createdBy,
             creationSource: userReply.creationSource,
@@ -14157,6 +14181,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             inputIntent: "steer",
             text: userReply.text,
             attachments: [],
+            ...replyContext,
             createdBy: userReply.createdBy,
             creationSource: userReply.creationSource,
           },
@@ -14274,7 +14299,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandId: command.commandId,
           threadId: command.threadId,
           messageId: MessageId.make(`async-answer:${command.requestId}`),
-          text: replies.join("\n\n"),
+          ...answerRecord,
           attachments: Object.values(command.attachmentsByQuestionId ?? {}).flat(),
           createdBy: "user" as const,
           // A person's answer keeps their client so it counts like a typed reply.
@@ -20465,10 +20490,70 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   });
 
+  /**
+   * The owner's command for a guest's answer, decision or Stop. Read under the thread lock, so a
+   * level lowered or a link closed after the guest was authorized still refuses it.
+   */
+  const guestActionAsOwner = Effect.fnUntraced(function* (command: GuestActionCommand) {
+    const { commandId, threadId } = command;
+    const refuse = (cause: string) =>
+      new OrchestratorDispatchError({ commandId, commandType: command.type, cause });
+    const thread = yield* findThread(threadId);
+    if (thread === null) return yield* refuse(GUEST_FAILURE.inactive);
+    const guest = decideFullAccessGuest(thread, command.shareId, yield* DateTime.now);
+    if (Result.isFailure(guest)) return yield* refuse(guest.failure);
+    if (command.type === "thread.guest-run.stop") {
+      const { runs } = yield* projectionStore
+        .getThreadRecords(threadId, ["runs"], { runIds: [command.runId] })
+        .pipe(mapDispatchError(command));
+      if (!runs.some((run) => run.id === command.runId && isStoppableRun(run))) {
+        return yield* refuse(GUEST_FAILURE.runEnded);
+      }
+      return { type: "thread.stop", commandId, threadId } satisfies DispatchCommand;
+    }
+    const { requestId, response } = command;
+    const request = yield* projectionStore
+      .getRuntimeRequest(threadId, requestId)
+      .pipe(mapDispatchError(command));
+    if (!guestMayRespond(request, response)) return yield* refuse(GUEST_FAILURE.promptClosed);
+    return response.type === "dismiss"
+      ? ({
+          type: "thread.user-input.dismiss",
+          commandId,
+          threadId,
+          requestId,
+        } satisfies DispatchCommand)
+      : ({
+          type: "runtime-request.respond",
+          commandId,
+          threadId,
+          requestId,
+          ...(response.type === "answer"
+            ? { answers: response.answers }
+            : { decision: response.decision }),
+          createdBy: "user",
+          creationSource: "web",
+          guest: guest.success,
+        } satisfies DispatchCommand);
+  });
+
   // dispatchCommandWithReceipt owns the dispatch span; this wrapper selects the thread locks.
   const dispatchWithReceipt = Effect.fnUntraced(function* (command: DispatchCommand) {
     if (command.type === "thread.guest-message.submit") {
       return yield* dispatchGuestMessage(command);
+    }
+    if (
+      command.type === "thread.guest-request.respond" ||
+      command.type === "thread.guest-run.stop"
+    ) {
+      const action = threadDispatch.withLock(
+        command.threadId,
+        Effect.flatMap(guestActionAsOwner(command), (owner) => dispatchWithReceiptEffect(owner)),
+      );
+      // As below: a message-mode answer can start a follow-up.
+      return yield* command.type === "thread.guest-request.respond"
+        ? withSubagentParentLock(command.threadId, action)
+        : action;
     }
     // The latest stable run is the one with a checkpoint. Wait for a just-completed run's capture,
     // outside the locks its commit takes, so a fork right after a turn starts from that turn.
