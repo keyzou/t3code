@@ -24,5 +24,5 @@ Change the level of a live link from the thread's header on web and desktop, or 
 
 - **Visible**: Thread messages, files, agent replies, images, reasoning, plans, questions, and command output. Anything the agent printed is visible—only share threads you're comfortable exposing.
 - **Restricted**: No diffs, file browser, model switching, forking, or reverting. Answering questions or approvals and stopping a turn need full access.
-- **Always yours**: Guests can allow something for the session at most, never with a longer-lasting **Always allow**, and cards that ask for a secret, a link, feedback, or a hand-off wait for you at any level.
+- **Always yours**: Guests can allow something for the session at most, never with a longer-lasting **Always allow**, and cards that ask for a secret, a link, feedback, or a hand-off wait for you at any level. What a guest allows with **Always allow this session** stays in effect for the agent's session, even after you stop sharing.
 - **Attachments**: Up to 4 files (10 MB total) per message (PNG, JPEG, GIF, WebP images + other files), up to 20 MB total across messages waiting for approval. Dismissing or ending the link deletes pending files.
