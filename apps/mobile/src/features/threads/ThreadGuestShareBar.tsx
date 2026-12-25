@@ -4,6 +4,7 @@ import {
   FULL_GUEST_ACCESS_WARNING,
   GUEST_ACCESS_LEVELS,
   guestAccessChange,
+  offeredGuestAccessLevels,
 } from "@t3tools/client-runtime/state/guest-share";
 import {
   type AtomCommandResult,
@@ -163,6 +164,9 @@ function GuestShareAccessControl(props: {
   const permitted = useAtomValue(
     serverEnvironment.setGuestShareAccess.permissionAtom(environmentId),
   );
+  const canGiveFull = useAtomValue(
+    serverEnvironment.setGuestShareAccess.permissionAtom(environmentId, { access: "full" }),
+  );
   const setGuestShareAccess = useAtomCommand(
     serverEnvironment.setGuestShareAccess,
     "change guest access",
@@ -172,6 +176,8 @@ function GuestShareAccessControl(props: {
 
   const current = guestShareAccess(share);
   const label = m(GUEST_ACCESS_LEVELS.find((level) => level.access === current)?.label);
+  const levels = offeredGuestAccessLevels(current, canGiveFull);
+  const canChange = permitted && levels.length > 0;
 
   const apply = async (access: GuestShareAccess) => {
     setSaving(true);
@@ -204,7 +210,7 @@ function GuestShareAccessControl(props: {
         <Text className="shrink text-xs text-foreground-secondary" numberOfLines={1}>
           {label}
         </Text>
-        {permitted ? (
+        {canChange ? (
           <SymbolView
             name="chevron.down"
             size={10}
@@ -215,14 +221,14 @@ function GuestShareAccessControl(props: {
       </View>
     </View>
   );
-  if (!permitted) return summary;
+  if (!canChange) return summary;
   return (
     <Menu
       accessible
       accessibilityRole="button"
       accessibilityLabel={`${status}, ${gt`Guest access: ${{ level: label }}`}`}
       title={gt`Guest access`}
-      actions={GUEST_ACCESS_LEVELS.map((level) => ({
+      actions={levels.map((level) => ({
         id: level.access,
         title: m(level.label),
         state: level.access === current ? ("on" as const) : ("off" as const),

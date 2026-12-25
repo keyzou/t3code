@@ -47,6 +47,16 @@ export const GUEST_ACCESS_LEVELS: ReadonlyArray<{
   { access: "full", label: msg("Full access") },
 ];
 
+/**
+ * The levels an owner may pick for a link at `current`; none when that leaves nothing to change.
+ * `canGiveFull` is the command's permission for `access: "full"`: without it, full access is not
+ * offered, and a live full access link can still be lowered. New links start at `approve`.
+ */
+export const offeredGuestAccessLevels = (current: GuestShareAccess, canGiveFull: boolean) => {
+  const levels = GUEST_ACCESS_LEVELS.filter(({ access }) => access !== "full" || canGiveFull);
+  return levels.some(({ access }) => access !== current) ? levels : [];
+};
+
 /** Shown whenever an owner picks full access, on a new link or a live one. */
 export const FULL_GUEST_ACCESS_WARNING = msg(
   "The guest can have the agent run commands on this machine in this thread's permission mode, and can approve its prompts.",

@@ -15,7 +15,7 @@ const { Slot, sharing, created, server } = vi.hoisted(() => ({
     updatedAt: "1970-01-01T00:00:00.000Z",
     command: vi.fn(),
   },
-  server: { configs: { value: new Map<string, unknown>() } },
+  server: { configs: { value: new Map<string, unknown>() }, canGiveFull: true },
   sharing: { messages: [] as Array<{ status: "pending" | "dismissed" }> },
 }));
 
@@ -39,7 +39,15 @@ vi.mock("@effect/atom-react", () => ({
         : atom.value,
 }));
 vi.mock("../../state/server", () => ({
-  serverEnvironment: { createGuestShare: { permissionAtom: () => ({ value: true }) } },
+  serverEnvironment: {
+    createGuestShare: {
+      permissionAtom: (_: unknown, input?: { access: string }) => ({
+        get value() {
+          return input?.access !== "full" || server.canGiveFull;
+        },
+      }),
+    },
+  },
   environmentServerConfigsAtom: server.configs,
 }));
 vi.mock("../../state/threads", () => ({
@@ -198,6 +206,14 @@ it("creates a link that waits for approval unless the owner picks full access", 
       environmentId,
       input: { threadId, access: "full" },
     });
+    // An owner who may not give full access is not offered it, even if they had picked it.
+    server.canGiveFull = false;
+    await renderSheet();
+    expect(container.textContent).toContain("Each message they send waits for you.");
+    expect(container.textContent).not.toContain("Full access");
+    await press("Create link");
+    expect(created.command).toHaveBeenLastCalledWith({ environmentId, input: { threadId } });
+    server.canGiveFull = true;
     // An older server drops the level, so the link must not look like it has one.
     server.configs.value.set("test", { environment: { capabilities: {} } });
     await renderSheet();
@@ -211,5 +227,6 @@ it("creates a link that waits for approval unless the owner picks full access", 
     created.command.mockReset();
     created.share = undefined;
     server.configs.value.clear();
+    server.canGiveFull = true;
   }
 });
