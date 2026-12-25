@@ -913,17 +913,18 @@ function GuestComposer({
             canOperateThread
             canInterrupt={runningRunId !== null}
             runId={runningRunId}
-            hasSendableContent={hasContent}
+            // Stop has no shortcut here, so a draft must not hide it. It goes left of Send, which
+            // then stays in place when the run ends under a click on Stop.
+            hasSendableContent={false}
             isEditingQueuedMessage={false}
             onInterrupt={() => {
               if (runningRunId !== null) void onStop(runningRunId);
             }}
           >
-            {sendButton}
+            {hasContent ? null : sendButton}
           </CollapsedComposerStopAction>
-        ) : (
-          sendButton
-        )}
+        ) : null}
+        {access !== "full" || hasContent ? sendButton : null}
       </div>
     </form>
   );
