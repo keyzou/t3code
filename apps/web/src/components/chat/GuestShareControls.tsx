@@ -267,7 +267,7 @@ function GuestAccessMenu({
   const current = guestShareAccess(share);
   const label = GUEST_ACCESS_LEVELS.find((level) => level.access === current)?.label;
   const levels = offeredGuestAccessLevels(current, canGiveFull);
-  if (!permitted || levels.length === 0) return <span>{m(label)}</span>;
+  if (!permitted || levels.length === 0) return <span className="truncate">{m(label)}</span>;
 
   const pick = async (access: GuestShareAccess) => {
     const change = guestAccessChange(current, access);
@@ -294,33 +294,35 @@ function GuestAccessMenu({
   };
 
   return (
-    <Menu>
-      <MenuTrigger
-        render={
-          <Button
-            size="xs"
-            variant="ghost-muted"
-            disabled={saving}
-            aria-label={gt`Guest access: ${{ level: m(label) }}`}
-          />
-        }
-      >
-        {m(label)}
-        <ChevronDownIcon aria-hidden />
-      </MenuTrigger>
-      <MenuPopup align="start">
-        <MenuRadioGroup
-          value={current}
-          onValueChange={(value) => void pick(value as GuestShareAccess)}
+    <div className="grid min-w-0 grid-cols-[minmax(0,auto)]">
+      <Menu>
+        <MenuTrigger
+          render={
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              disabled={saving}
+              aria-label={gt`Guest access: ${{ level: m(label) }}`}
+            />
+          }
         >
-          {levels.map((level) => (
-            <MenuRadioItem key={level.access} value={level.access} closeOnClick>
-              {m(level.label)}
-            </MenuRadioItem>
-          ))}
-        </MenuRadioGroup>
-      </MenuPopup>
-    </Menu>
+          <span className="min-w-0 truncate">{m(label)}</span>
+          <ChevronDownIcon aria-hidden />
+        </MenuTrigger>
+        <MenuPopup align="start">
+          <MenuRadioGroup
+            value={current}
+            onValueChange={(value) => void pick(value as GuestShareAccess)}
+          >
+            {levels.map((level) => (
+              <MenuRadioItem key={level.access} value={level.access} closeOnClick>
+                {m(level.label)}
+              </MenuRadioItem>
+            ))}
+          </MenuRadioGroup>
+        </MenuPopup>
+      </Menu>
+    </div>
   );
 }
 
@@ -333,8 +335,9 @@ export function GuestShareIndicator({ threadRef }: { readonly threadRef: ScopedT
   const [closing, setClosing] = useState(false);
   if (share === null) return null;
   return (
-    <div className="flex shrink-0 items-center gap-1 text-muted-foreground text-xs">
-      <UserIcon aria-hidden className="size-3.5" />
+    // In a narrow header the guest's name gives way first, then the level; Stop sharing never does.
+    <div className="flex min-w-0 items-center gap-1 text-muted-foreground text-xs">
+      <UserIcon aria-hidden className="size-3.5 shrink-0" />
       <GuestShareStatus share={share} />
       <GuestAccessMenu threadRef={threadRef} share={share} />
       <Button
@@ -362,13 +365,13 @@ function GuestShareStatus({ share }: { readonly share: ThreadGuestShare }) {
   // The share stays on the thread after it expires, until the owner clears it.
   if (expired) {
     return (
-      <span>
+      <span className="min-w-0 shrink-[9999] truncate">
         <T>Guest link expired</T>
       </span>
     );
   }
   return (
-    <span>
+    <span dir="auto" className="min-w-0 shrink-[9999] truncate">
       {share.guestName !== null
         ? gt`${{ guestName: share.guestName }} is a guest`
         : gt`Guest link active`}
