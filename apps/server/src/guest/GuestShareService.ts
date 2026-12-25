@@ -28,6 +28,7 @@ import type {
   OrchestrationV2ThreadStreamItem,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -188,7 +189,10 @@ export class GuestShareService extends Context.Service<
     >;
     /** Succeeds while the session can still open its share. */
     readonly check: (session: string) => Effect.Effect<void, GuestShareAccessError>;
-    /** Stores the guest's files as the thread's attachments and records the message with them. */
+    /**
+     * Stores the guest's files as the thread's attachments and records the message with them.
+     * Repeating an accepted submission id succeeds and changes nothing.
+     */
     readonly submit: (
       session: string,
       request: GuestSubmitRequest,
@@ -296,6 +300,7 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const random = yield* SecureRandom.SecureRandom;
   const analytics = yield* AnalyticsService.AnalyticsService;
+  const submissions = yield* KeyedLock.make<CommandId>();
   const documents = yield* DocumentText.DocumentText;
   const signer = yield* PayloadSigner.make(SIGNING_SECRET_NAME);
   /** A truncated HMAC keeps invite links short. 128 bits is still far beyond guessing range. */
@@ -570,14 +575,30 @@ const make = Effect.gen(function* () {
     if (request.text === "" && uploads.length === 0) {
       return yield* new GuestShareAccessError({ reason: "empty" });
     }
+    const submitId =
+      request.submissionId === undefined
+        ? yield* commandId("submit")
+        : // The share comes from the session, so an id only ever matches the same link's messages.
+          CommandId.make(`server:guest-share:submit:${target.shareId}:${request.submissionId}`);
+    // A retry can arrive while the first request still runs. Waiting for it keeps the retry from
+    // storing its own copy of the files.
+    yield* submissions.withLock(submitId, submitOnce(submitId, target, request.text, uploads));
+  });
+
+  const submitOnce = Effect.fnUntraced(function* (
+    submitId: CommandId,
+    target: { readonly threadId: ThreadId; readonly shareId: GuestShareId },
+    text: string,
+    uploads: ReadonlyArray<GuestUpload>,
+  ) {
+    if (yield* threads.hasAcceptedReceipt(submitId)) return;
     const attachments = yield* storeUploads(target.threadId, uploads);
-    const submitId = yield* commandId("submit");
     yield* dispatchGuestCommand({
       type: "thread.guest-message.submit",
       commandId: submitId,
       ...target,
       guestMessageId: GuestMessageId.make(yield* random.uuidV4()),
-      text: request.text,
+      text,
       ...(attachments.length === 0 ? {} : { attachments }),
     }).pipe(
       // A dispatch can also fail after its commit, when the turn already has the files.

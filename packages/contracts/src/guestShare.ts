@@ -155,6 +155,9 @@ export const GuestSubmitRequest = Schema.Struct({
       of reaching the new one. */
   shareId: GuestShareId,
   text: TrimmedString.check(Schema.isMaxLength(GUEST_MESSAGE_MAX_LENGTH)),
+  /** The same on every try of one draft, so a retry after a lost response is not a second
+      message. Absent from pages loaded before it existed. */
+  submissionId: Schema.optional(Schema.String.check(Schema.isUUID())),
 });
 export type GuestSubmitRequest = typeof GuestSubmitRequest.Type;
 

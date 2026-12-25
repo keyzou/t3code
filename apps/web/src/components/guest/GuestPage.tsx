@@ -45,7 +45,7 @@ import { useDeadlinePassed } from "~/hooks/useDeadline";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useTheme } from "~/hooks/useTheme";
-import { cn } from "~/lib/utils";
+import { cn, randomUUID } from "~/lib/utils";
 import { markdownProseDirection, textDirection } from "~/textDirection";
 import { ComposerControl, ComposerControlIcon } from "../chat/ComposerControl";
 import { CollapsedComposerStopAction } from "../chat/ComposerPrimaryActions";
@@ -726,6 +726,13 @@ function GuestComposer({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const nextFileKey = useRef(0);
   const textEdits = useRef(0);
+  // The last draft that failed to send. Its message may have arrived all the same, so an unchanged
+  // draft goes out again under the same id.
+  const unsent = useRef<{
+    readonly id: string;
+    readonly text: string;
+    readonly files: ReadonlyArray<StagedFile>;
+  } | null>(null);
   const { resolvedTheme } = useTheme();
   const addFiles = (added: ReadonlyArray<File>) => {
     if (added.length === 0) return;
@@ -746,8 +753,13 @@ function GuestComposer({
     setSending(true);
     const sentFiles = files;
     const sentTextEdit = textEdits.current;
+    const submission =
+      unsent.current?.text === trimmed && unsent.current.files === sentFiles
+        ? unsent.current
+        : { id: randomUUID(), text: trimmed, files: sentFiles };
     const form = new FormData();
     form.append("shareId", shareId);
+    form.append("submissionId", submission.id);
     form.append("text", trimmed);
     for (const staged of sentFiles) form.append("file", staged.file, staged.file.name);
     const failure = await postGuest(
@@ -756,6 +768,7 @@ function GuestComposer({
     );
     setSending(false);
     setError(failure);
+    unsent.current = failure === null ? null : submission;
     // Keep anything typed or attached while the request was in flight.
     if (failure === null) {
       onSent();

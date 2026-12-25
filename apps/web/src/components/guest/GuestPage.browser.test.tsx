@@ -475,6 +475,46 @@ describe("GuestPage", () => {
     await expect.element(composer).toHaveValue("Same text");
   });
 
+  it("tries an unchanged draft again as the same submission", async () => {
+    using _page = visit(`/guest?share=${SHARE_ID}`);
+    const posted: Array<readonly [FormDataEntryValue | null, FormDataEntryValue | null]> = [];
+    let online = false;
+    using _fetch = vi.spyOn(window, "fetch").mockImplementation(async (_url, init) => {
+      if (init?.body instanceof FormData) {
+        posted.push([init.body.get("text"), init.body.get("submissionId")]);
+        if (!online) throw new TypeError("Failed to fetch");
+      }
+      return new Response(null, { status: 204 });
+    });
+    using _stream = vi
+      .spyOn(window, "EventSource")
+      .mockImplementation(fakeEventSource(opening([run("run-1", 1, "completed")], items)) as never);
+    await using screen = await render(<GuestPage />);
+
+    const composer = screen.getByRole("textbox");
+    const send = async (count: number) => {
+      await userEvent.click(screen.getByRole("button", { name: "Send" }));
+      await vi.waitFor(() => expect(posted).toHaveLength(count));
+    };
+    await userEvent.fill(composer, "Draft");
+    await send(1);
+    await expect.element(screen.getByText("Could not reach the server.")).toBeVisible();
+    await send(2);
+    await expect.element(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+    await userEvent.fill(composer, "Edited");
+    online = true;
+    await send(3);
+    await expect.element(composer).toHaveValue("");
+    await userEvent.fill(composer, "Edited");
+    await send(4);
+
+    expect(posted.map(([text]) => text)).toEqual(["Draft", "Draft", "Edited", "Edited"]);
+    const [first, retry, edited, next] = posted.map(([, id]) => id);
+    expect(first).toMatch(/^[0-9a-f-]{36}$/);
+    expect(retry).toBe(first);
+    expect(new Set([first, edited, next]).size).toBe(3);
+  });
+
   it("loads earlier guest turns past notifications until reaching the earlier user message", async () => {
     using _page = visit(`/guest?share=${SHARE_ID}`);
     const notice: OrchestrationV2TurnItem = {
