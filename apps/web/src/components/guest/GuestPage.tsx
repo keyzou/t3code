@@ -1,17 +1,21 @@
 import { APP_DISPLAY_NAME } from "~/branding";
 import { useBroadcastModeEnabled } from "~/hooks/useBroadcastMode";
-import { GuestMessageId } from "@t3tools/contracts/baseSchemas";
+import { GuestMessageId, type RunId, type RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import {
   GUEST_MESSAGE_MAX_LENGTH,
   GUEST_HISTORY_ROUTE,
   GUEST_NAME_MAX_LENGTH,
   GUEST_ROUTE_PREFIX,
   GUEST_SHARE_PARAM,
+  type GuestPromptResponse,
   type GuestRedeemRequest,
+  type GuestRespondRequest,
+  type GuestStopRequest,
   type ThreadGuestMessage,
   type ThreadGuestMessageStatus,
 } from "@t3tools/contracts/guestShare";
 import type { GuestShareView, GuestThreadModel } from "@t3tools/contracts/guestStream";
+import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
 import {
   OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadProjection,
@@ -19,6 +23,7 @@ import {
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { deriveThreadStructureRuntime } from "@t3tools/client-runtime/state/thread-execution";
 import {
   EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
   nextEarlierHistoryContinuationBudget,
@@ -40,9 +45,10 @@ import { useDeadlinePassed } from "~/hooks/useDeadline";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useTheme } from "~/hooks/useTheme";
-import { cn } from "~/lib/utils";
+import { cn, randomUUID } from "~/lib/utils";
 import { markdownProseDirection, textDirection } from "~/textDirection";
 import { ComposerControl, ComposerControlIcon } from "../chat/ComposerControl";
+import { CollapsedComposerStopAction } from "../chat/ComposerPrimaryActions";
 import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
 import { GuestMessageAttachments } from "../chat/GuestMessageAttachments";
 import { HostImageUrlContext } from "../chat/hostImageUrl";
@@ -55,6 +61,7 @@ import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { getDisplayModelName, getTriggerDisplayModelName } from "../chat/providerIconUtils";
 import type { TimelineRow } from "../chat/timelineRowContext";
 import { GuestHtmlRender } from "./GuestHtmlRender";
+import { GuestQuestion } from "./GuestQuestion";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import {
@@ -63,6 +70,7 @@ import {
   guestAttachmentUrl,
   guestMediaUrl,
   createGuestAttachmentUrls,
+  createGuestPrompts,
   guestFilesProblem,
   initialGuestStreamState,
   inviteShareId,
@@ -163,8 +171,12 @@ async function fetchGuestHistoryPage(
 
 /** Resolves to null on success, or to a message the guest can read. */
 async function postGuest(
-  path: "redeem" | `messages?${string}`,
-  body: typeof GuestRedeemRequest.Encoded | FormData,
+  path: "redeem" | `${"messages" | "respond" | "stop"}?${string}`,
+  body:
+    | typeof GuestRedeemRequest.Encoded
+    | typeof GuestRespondRequest.Encoded
+    | typeof GuestStopRequest.Encoded
+    | FormData,
 ): Promise<string | null> {
   const m = await getMessages();
   try {
@@ -437,16 +449,43 @@ function NameForm({
           <T context="verb, join a shared thread">Join</T>
         </Button>
         <p className="text-xs text-muted-foreground">
-          <T>The owner sees your name and approves each message before the agent gets it.</T>
+          <T>The owner sees your name with each message you send.</T>
         </p>
       </form>
     </main>
   );
 }
 
-/** The owner's timeline, read-only, with the guest's own messages and composer below it. */
+/**
+ * What a full access guest does to the agent's work. A prompt stays answering until the stream
+ * closes it, so it cannot be answered twice; a refusal frees it and says why.
+ */
+function useGuestActions(shareId: GuestShareView["shareId"]) {
+  const [respondingRequestIds, setRespondingRequestIds] = useState<RuntimeRequestId[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const query = `${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}`;
+  const respond = useStableCallback(
+    async (requestId: RuntimeRequestId, response: GuestPromptResponse) => {
+      if (respondingRequestIds.includes(requestId)) return;
+      setRespondingRequestIds((current) => [...current, requestId]);
+      const failure = await postGuest(`respond?${query}`, { shareId, requestId, response });
+      setError(failure);
+      if (failure === null) return;
+      setRespondingRequestIds((current) => current.filter((id) => id !== requestId));
+    },
+  );
+  const stop = useStableCallback(async (runId: RunId) => {
+    setError(await postGuest(`stop?${query}`, { shareId, runId }));
+  });
+  return { respondingRequestIds, error, respond, stop };
+}
+
+/**
+ * The owner's timeline with the guest's own messages and composer below it. Prompts and Stop work
+ * only at full access.
+ */
 function GuestThread({
-  view: { shareId, title, expiresAt, messages, model },
+  view: { shareId, title, expiresAt, messages, model, access },
   projection,
   awaitingRowIds,
   historyControls,
@@ -457,6 +496,17 @@ function GuestThread({
   readonly historyControls: MessagesTimelineHistoryControls | undefined;
 }) {
   const gt = useGT();
+  const actions = useGuestActions(shareId);
+  const [selectPrompts] = useState(createGuestPrompts);
+  const prompts = access === "full" ? selectPrompts(projection) : null;
+  const question = prompts?.question ?? null;
+  const onRespondToApproval = useStableCallback(
+    (requestId: RuntimeRequestId, decision: ProviderApprovalDecision) =>
+      // The timeline offers no other decision to a guest.
+      decision === "acceptAlways"
+        ? Promise.resolve()
+        : actions.respond(requestId, { type: "decision", decision }),
+  );
   // Files load through the guest route.
   const [attachmentUrls] = useState(() => createGuestAttachmentUrls(shareId));
   // Expanded rows read detail and command output through the guest routes.
@@ -492,6 +542,15 @@ function GuestThread({
             onImageExpand={openExpandedImage}
             onFileOpen={openFile}
             renderHtmlRender={renderHtmlRender}
+            approvals={
+              prompts === null
+                ? undefined
+                : {
+                    pendingApprovals: prompts.approvals,
+                    respondingRequestIds: actions.respondingRequestIds,
+                    onRespondToApproval,
+                  }
+            }
             renderFooter={(items) => {
               const unplaced = unplacedGuestMessages(messages, items, awaitingRowIds);
               return unplaced.length === 0 ? null : (
@@ -506,8 +565,28 @@ function GuestThread({
             }}
           >
             {({ scrollToEnd }) => (
-              <div className={cn(LANE, "shrink-0 pb-4")}>
-                <GuestComposer shareId={shareId} model={model} onSent={scrollToEnd} />
+              <div className={cn(LANE, "flex shrink-0 flex-col gap-2 pb-4")}>
+                {actions.error !== null ? (
+                  <p role="alert" className="px-4 text-xs text-destructive">
+                    {actions.error}
+                  </p>
+                ) : null}
+                {question !== null ? (
+                  <GuestQuestion
+                    key={question.requestId}
+                    question={question}
+                    responding={actions.respondingRequestIds.includes(question.requestId)}
+                    onRespond={(response) => void actions.respond(question.requestId, response)}
+                  />
+                ) : null}
+                <GuestComposer
+                  shareId={shareId}
+                  model={model}
+                  access={access}
+                  runningRunId={deriveThreadStructureRuntime(projection)?.activeRunId ?? null}
+                  onStop={actions.stop}
+                  onSent={scrollToEnd}
+                />
               </div>
             )}
           </ReadOnlyThreadTimeline>
@@ -624,10 +703,16 @@ function StagedImage({ file }: { readonly file: File }) {
 function GuestComposer({
   shareId,
   model,
+  access,
+  runningRunId,
+  onStop,
   onSent,
 }: {
   readonly shareId: GuestShareView["shareId"];
   readonly model: GuestThreadModel;
+  readonly access: GuestShareView["access"];
+  readonly runningRunId: RunId | null;
+  readonly onStop: (runId: RunId) => Promise<void>;
   /** The guest's own message comes into view even if they had scrolled up, as the owner's does. */
   readonly onSent: () => void;
 }) {
@@ -641,6 +726,13 @@ function GuestComposer({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const nextFileKey = useRef(0);
   const textEdits = useRef(0);
+  // The last draft that failed to send. Its message may have arrived all the same, so an unchanged
+  // draft goes out again under the same id.
+  const unsent = useRef<{
+    readonly id: string;
+    readonly textEdit: number;
+    readonly files: ReadonlyArray<StagedFile>;
+  } | null>(null);
   const { resolvedTheme } = useTheme();
   const addFiles = (added: ReadonlyArray<File>) => {
     if (added.length === 0) return;
@@ -661,8 +753,13 @@ function GuestComposer({
     setSending(true);
     const sentFiles = files;
     const sentTextEdit = textEdits.current;
+    const submission =
+      unsent.current?.textEdit === sentTextEdit && unsent.current.files === sentFiles
+        ? unsent.current
+        : { id: randomUUID(), textEdit: sentTextEdit, files: sentFiles };
     const form = new FormData();
     form.append("shareId", shareId);
+    form.append("submissionId", submission.id);
     form.append("text", trimmed);
     for (const staged of sentFiles) form.append("file", staged.file, staged.file.name);
     const failure = await postGuest(
@@ -671,6 +768,7 @@ function GuestComposer({
     );
     setSending(false);
     setError(failure);
+    unsent.current = failure === null ? null : submission;
     // Keep anything typed or attached while the request was in flight.
     if (failure === null) {
       onSent();
@@ -700,6 +798,17 @@ function GuestComposer({
     event.preventDefault();
     addFiles(pasted);
   };
+  const hasContent = text.trim() !== "" || files.length > 0;
+  const sendButton = (
+    <button
+      type="submit"
+      aria-label={gt({ context: "verb, sends the message" })`Send`}
+      disabled={sending || !hasContent}
+      className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-message-action text-message-action-foreground shadow-xs hover:bg-message-action-hover focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-64"
+    >
+      <ArrowUpIcon aria-hidden className="size-4" />
+    </button>
+  );
   return (
     <form
       className="flex flex-col gap-2 rounded-3xl border border-border bg-card px-4 pt-3 pb-2.5 shadow-composer dark:shadow-composer-dark"
@@ -794,17 +903,28 @@ function GuestComposer({
           </p>
         ) : (
           <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-            <T>The owner approves each message</T>
+            {access === "full"
+              ? gt`Full access: your messages run without approval`
+              : gt`The owner approves each message`}
           </p>
         )}
-        <button
-          type="submit"
-          aria-label={gt({ context: "verb, sends the message" })`Send`}
-          disabled={sending || (text.trim() === "" && files.length === 0)}
-          className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-message-action text-message-action-foreground shadow-xs hover:bg-message-action-hover focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-64"
-        >
-          <ArrowUpIcon aria-hidden className="size-4" />
-        </button>
+        {access === "full" ? (
+          <CollapsedComposerStopAction
+            canOperateThread
+            canInterrupt={runningRunId !== null}
+            runId={runningRunId}
+            // Stop has no shortcut here, so a draft must not hide it. It goes left of Send, which
+            // then stays in place when the run ends under a click on Stop.
+            hasSendableContent={false}
+            isEditingQueuedMessage={false}
+            onInterrupt={() => {
+              if (runningRunId !== null) void onStop(runningRunId);
+            }}
+          >
+            {hasContent ? null : sendButton}
+          </CollapsedComposerStopAction>
+        ) : null}
+        {access !== "full" || hasContent ? sendButton : null}
       </div>
     </form>
   );

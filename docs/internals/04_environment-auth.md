@@ -12,7 +12,8 @@ model.
 - **`access:write` hands out what the session holds and revokes anything.** Every route that
   returns a credential to the caller requires `access:write` and every scope that credential
   carries: a pairing link, an MCP sign-in approval, a link code from a linked environment, and a
-  guest link (which reads a thread). Revoking is not capped by the caller's scopes. Admitting a
+  guest link (`orchestration:read`, plus `orchestration:operate` at full access, because the guest
+  then runs the agent). Revoking is not capped by the caller's scopes. Admitting a
   T3 Connect device is not delegation; see [T3 Connect](./06_t3-connect.md).
 - **Why the default grant includes management scopes.** `terminal:operate` and
   `orchestration:operate` already grant OS-user execution (which can invoke `t3 auth session issue`),
@@ -54,8 +55,16 @@ model.
 - **Guest links are not sessions.** [GuestShareService](../../apps/server/src/guest/GuestShareService.ts)
   issues HMAC tokens bound to one share in the thread projection—never `SessionStore` rows—so no
   RPC, WebSocket, or MCP route can accept one. Closing, replacing, or archiving the share revokes
-  every token. Guest routes also require T3 Connect to still serve the link's hostname (never rely
-  on the request `Host` header alone).
+  every token. A share's access level decides whether a guest message waits or runs as a turn, and
+  whether the guest may answer prompts and stop the run. The level is read when the action is
+  dispatched, under the thread lock, never when the request is authorized: a guest whose access was
+  just lowered must not get one more turn. An allowed action then runs as the owner's own command,
+  so a guest route must narrow it first: it names the prompt or run in the shared thread, never
+  offers `acceptAlways`, which outlives the link, and carries the guest's name so an answer sent as
+  a message is neither the owner's words nor a slash command. Raising the level needs
+  the same scopes as creating a full access link; lowering it needs no `orchestration:operate`, so
+  an owner who cannot run the agent can still take that away from a guest. Guest routes also require
+  T3 Connect to still serve the link's hostname (never rely on the request `Host` header alone).
 - **MCP clients (`mcp-client`) are a separate audience.** Outside agents authenticate on `/mcp` via
   PKCE OAuth ([McpOAuth](../../apps/server/src/auth/McpOAuth.ts)), with stateless client
   registration so unauthenticated callers cannot grow server state. Users grant read-only access or

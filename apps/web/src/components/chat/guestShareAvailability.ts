@@ -1,4 +1,5 @@
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
+import { canChooseGuestAccess } from "@t3tools/client-runtime/state/guest-share";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
 
@@ -19,4 +20,11 @@ export const canShareWithGuestAtom = Atom.family((environmentId: EnvironmentId) 
       managedCapabilityDenial(serverConfig.managedPolicy, "connect") === undefined
     );
   }).pipe(Atom.withLabel(`guest-share:available:${environmentId}`)),
+);
+
+/** Whether this environment's server knows guest access levels. */
+export const canChooseGuestAccessAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) =>
+    canChooseGuestAccess(get(environmentPresentations.serverConfigsAtom).get(environmentId)),
+  ).pipe(Atom.withLabel(`guest-share:access-levels:${environmentId}`)),
 );

@@ -3,7 +3,10 @@ import {
   GuestMessageId,
   GuestShareId,
   MessageId,
+  NodeId,
+  ProviderSessionId,
   RunId,
+  RuntimeRequestId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
@@ -18,6 +21,7 @@ import { makeThreadProjectionFixture } from "../../test-fixtures";
 import {
   applyGuestStreamEvent,
   createGuestAttachmentUrls,
+  createGuestPrompts,
   initialGuestStreamState,
   unplacedGuestMessages,
   type GuestStreamState,
@@ -28,6 +32,7 @@ const view: GuestShareView = {
   title: "Fix login",
   guestName: "Sam",
   expiresAt: "2026-10-24T00:00:00.000Z",
+  access: "approve",
   messages: [],
   model: { driver: null, name: "gpt-5.4" },
 };
@@ -218,6 +223,19 @@ describe("applyGuestStreamEvent", () => {
     expect(placed.awaitingRowIds.size).toBe(0);
   });
 
+  it("keeps a full access guest's queued message on the page until its row arrives", () => {
+    const id = GuestMessageId.make("direct");
+    const sent = { id, text: "Why?", status: "sent", submittedAt: "2026-10-23T10:00:00.000Z" };
+    const queued = apply([
+      { type: "view", view },
+      snapshot(1),
+      { type: "view", view: { ...view, messages: [{ ...sent, status: "sent" }] } },
+    ]);
+    expect([...queued.awaitingRowIds]).toEqual([id]);
+    const placed = apply([itemEvent(2, guestMessageRow("u1", id))], queued);
+    expect(placed.awaitingRowIds.size).toBe(0);
+  });
+
   it("replaces the thread on a new snapshot, as after a reconnect", () => {
     const before = apply([snapshot(1), itemEvent(2, reply("a1", "Hi")), { type: "ended" }]);
     const after = apply([snapshot(1)], { ...before, ended: false });
@@ -258,6 +276,47 @@ describe("unplacedGuestMessages", () => {
       "dismissed",
       "late",
     ]);
+  });
+});
+
+describe("createGuestPrompts", () => {
+  it("guests cannot always allow", () => {
+    const requestId = RuntimeRequestId.make("approval");
+    const [approval] = createGuestPrompts()({
+      ...projection,
+      runtimeRequests: [
+        {
+          id: requestId,
+          nodeId: NodeId.make("approval"),
+          providerTurnId: null,
+          nativeRequestRef: null,
+          kind: "command",
+          status: "pending",
+          responseCapability: {
+            type: "live",
+            providerSessionId: ProviderSessionId.make("session"),
+          },
+          createdAt: now,
+          resolvedAt: null,
+        },
+      ],
+      turnItems: [
+        {
+          ...base,
+          id: TurnItemId.make("approval"),
+          status: "waiting",
+          type: "approval_request",
+          requestId,
+          requestKind: "command",
+          options: [
+            { decision: "decline", label: "Decline" },
+            { decision: "acceptAlways", label: "Always allow in this project", scope: "project" },
+            { decision: "accept", label: "Approve" },
+          ],
+        },
+      ],
+    }).approvals;
+    expect(approval?.options?.map((option) => option.decision)).toEqual(["decline", "accept"]);
   });
 });
 

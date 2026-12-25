@@ -1,4 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  FULL_GUEST_ACCESS_WARNING,
+  GUEST_ACCESS_LEVELS,
+  guestAccessChange,
+  offeredGuestAccessLevels,
+} from "@t3tools/client-runtime/state/guest-share";
 import type { EnvironmentThreadStructure } from "@t3tools/client-runtime/state/shell";
 import {
   isAtomCommandInterrupted,
@@ -8,21 +14,28 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { GuestMessageId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ThreadGuestShare } from "@t3tools/contracts/guestShare";
-import { msg, T, useGT, plural, part } from "gt-react";
-import { CheckIcon, CopyIcon, UserIcon } from "lucide-react";
+import {
+  guestShareAccess,
+  type GuestShareAccess,
+  type ThreadGuestShare,
+} from "@t3tools/contracts/guestShare";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react";
+import { CheckIcon, ChevronDownIcon, CopyIcon, TriangleAlertIcon, UserIcon } from "lucide-react";
 import { useState } from "react";
 import * as Atom from "effect/reactivity/Atom";
 
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useDeadlinePassed } from "~/hooks/useDeadline";
+import { readLocalApi } from "~/localApi";
 import { serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
 import { environmentThreadDetails, threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { cn } from "~/lib/utils";
+import { POP_DIRECTIONAL_ISOLATE, textDirectionIsolate } from "~/textDirection";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { DialogWindow } from "../DialogWindow";
+import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -34,11 +47,15 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Input } from "../ui/input";
+import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../ui/menu";
+import { Radio, RadioGroup } from "../ui/radio-group";
+import { toastManager } from "../ui/toast";
 import { useAssetUrls } from "~/assets/assetUrls";
 import { type ChatFileAttachment, isImageAttachment } from "../../types";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
 import { GuestMessageAttachments } from "./GuestMessageAttachments";
 import { GuestMessageName, guestBubbleClassName } from "./guestMessageStyle";
+import { canChooseGuestAccessAtom } from "./guestShareAvailability";
 import { guestShareDialog } from "./guestShareDialogState";
 
 const NO_THREAD = Atom.make(null);
@@ -77,6 +94,14 @@ function GuestShareDialog({
   readonly onClose: () => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
+  const hasAccessLevels = useAtomValue(canChooseGuestAccessAtom(threadRef.environmentId));
+  const canGiveFull = useAtomValue(
+    serverEnvironment.createGuestShare.permissionAtom(threadRef.environmentId, { access: "full" }),
+  );
+  const levels = offeredGuestAccessLevels("approve", canGiveFull);
+  const canChooseAccess = hasAccessLevels && levels.length > 0;
+  const [access, setAccess] = useState<GuestShareAccess>("approve");
   const activeShare = useThreadGuestShare(threadRef);
   const canCreate = useAtomValue(
     serverEnvironment.createGuestShare.permissionAtom(threadRef.environmentId),
@@ -97,7 +122,7 @@ function GuestShareDialog({
     setState({ status: "creating" });
     const result = await createGuestShare({
       environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId },
+      input: { threadId: threadRef.threadId, ...(canChooseAccess ? { access } : {}) },
     });
     if (result._tag === "Success") {
       setState({ status: "created", url: result.value.url });
@@ -129,8 +154,9 @@ function GuestShareDialog({
           <DialogDescription>
             <T>
               The guest sees the thread as you do, including command output and the agent&apos;s
-              reasoning. Each message they send waits for you.
-            </T>
+              reasoning.
+            </T>{" "}
+            {canChooseAccess ? null : <T>Each message they send waits for you.</T>}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -149,11 +175,34 @@ function GuestShareDialog({
               </Button>
             </div>
           ) : (
-            <p className="text-muted-foreground text-sm">
-              {activeShare !== null
-                ? gt`A new link ends the current one.`
-                : gt`The link works once and expires in 24 hours.`}
-            </p>
+            <div className="flex flex-col gap-4">
+              {canChooseAccess ? (
+                <RadioGroup
+                  aria-label={gt`Guest access`}
+                  value={access}
+                  disabled={state.status === "creating"}
+                  onValueChange={(value) => setAccess(value as GuestShareAccess)}
+                >
+                  {levels.map((level) => (
+                    <label key={level.access} className="flex items-center gap-2.5 text-sm">
+                      <Radio value={level.access} />
+                      {m(level.label)}
+                    </label>
+                  ))}
+                </RadioGroup>
+              ) : null}
+              {canChooseAccess && access === "full" ? (
+                <Alert variant="warning" controlAlignment="first-line">
+                  <TriangleAlertIcon />
+                  <AlertDescription>{m(FULL_GUEST_ACCESS_WARNING)}</AlertDescription>
+                </Alert>
+              ) : null}
+              <p className="text-muted-foreground text-sm">
+                {activeShare !== null
+                  ? gt`A new link ends the current one.`
+                  : gt`The link works once and expires in 24 hours.`}
+              </p>
+            </div>
           )}
           {state.status === "failed" ? (
             <p role="alert" className="text-destructive text-xs">
@@ -191,7 +240,94 @@ function GuestShareDialog({
   );
 }
 
-/** Header status for a shared thread, with the way to end the share. */
+/** The live link's access level. Owners who may create links change it here. */
+function GuestAccessMenu({
+  threadRef,
+  share,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly share: ThreadGuestShare;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const expired = useDeadlinePassed(Date.parse(share.expiresAt));
+  const canChooseAccess = useAtomValue(canChooseGuestAccessAtom(threadRef.environmentId));
+  const permitted = useAtomValue(
+    serverEnvironment.setGuestShareAccess.permissionAtom(threadRef.environmentId),
+  );
+  const canGiveFull = useAtomValue(
+    serverEnvironment.setGuestShareAccess.permissionAtom(threadRef.environmentId, {
+      access: "full",
+    }),
+  );
+  const setGuestShareAccess = useAtomCommand(serverEnvironment.setGuestShareAccess, {
+    reportFailure: false,
+  });
+  const [saving, setSaving] = useState(false);
+  if (expired || !canChooseAccess) return null;
+  const current = guestShareAccess(share);
+  const label = GUEST_ACCESS_LEVELS.find((level) => level.access === current)?.label;
+  const levels = offeredGuestAccessLevels(current, canGiveFull);
+  if (!permitted || levels.length === 0) return <span className="truncate">{m(label)}</span>;
+
+  const pick = async (access: GuestShareAccess) => {
+    const change = guestAccessChange(current, access);
+    if (change === "none") return;
+    if (change === "confirm") {
+      const confirmed = await readLocalApi()?.dialogs.confirm(
+        [gt`Give this guest full access?`, m(FULL_GUEST_ACCESS_WARNING)].join("\n\n"),
+      );
+      if (!confirmed) return;
+    }
+    setSaving(true);
+    const result = await setGuestShareAccess({
+      environmentId: threadRef.environmentId,
+      input: { threadId: threadRef.threadId, shareId: share.id, access },
+    });
+    setSaving(false);
+    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+    const error = squashAtomCommandFailure(result);
+    toastManager.add({
+      type: "error",
+      title: gt`Could not change guest access`,
+      description: error instanceof Error ? error.message : gt`An error occurred.`,
+    });
+  };
+
+  return (
+    <div className="grid min-w-0 grid-cols-[minmax(0,auto)]">
+      <Menu>
+        <MenuTrigger
+          render={
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              disabled={saving}
+              aria-label={gt`Guest access: ${{ level: m(label) }}`}
+            />
+          }
+        >
+          <span className="min-w-0 truncate">{m(label)}</span>
+          <ChevronDownIcon aria-hidden />
+        </MenuTrigger>
+        <MenuPopup align="start">
+          <MenuRadioGroup
+            value={current}
+            onValueChange={(value) => void pick(value as GuestShareAccess)}
+          >
+            {levels.map((level) => (
+              <MenuRadioItem key={level.access} value={level.access} closeOnClick>
+                {m(level.label)}
+              </MenuRadioItem>
+            ))}
+          </MenuRadioGroup>
+        </MenuPopup>
+      </Menu>
+    </div>
+  );
+}
+
+/** Header status for a shared thread, with its access level and the way to end the share. */
 export function GuestShareIndicator({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const share = useThreadGuestShare(threadRef);
   const closeGuestShare = useOrchestrationCommand(threadEnvironment.closeGuestShare, {
@@ -200,9 +336,11 @@ export function GuestShareIndicator({ threadRef }: { readonly threadRef: ScopedT
   const [closing, setClosing] = useState(false);
   if (share === null) return null;
   return (
-    <div className="flex shrink-0 items-center gap-1 text-muted-foreground text-xs">
-      <UserIcon aria-hidden className="size-3.5" />
+    // In a narrow header the guest's name gives way first, then the level; Stop sharing never does.
+    <div className="flex min-w-0 items-center gap-1 text-muted-foreground text-xs">
+      <UserIcon aria-hidden className="size-3.5 shrink-0" />
       <GuestShareStatus share={share} />
+      <GuestAccessMenu threadRef={threadRef} share={share} />
       <Button
         size="xs"
         variant="ghost-muted"
@@ -228,15 +366,16 @@ function GuestShareStatus({ share }: { readonly share: ThreadGuestShare }) {
   // The share stays on the thread after it expires, until the owner clears it.
   if (expired) {
     return (
-      <span>
+      <span className="min-w-0 shrink-[9999] truncate">
         <T>Guest link expired</T>
       </span>
     );
   }
   return (
-    <span>
+    // Isolated, so a right-to-left name cannot reorder the sentence around it.
+    <span className="min-w-0 shrink-[9999] truncate">
       {share.guestName !== null
-        ? gt`${{ guestName: share.guestName }} is a guest`
+        ? gt`${{ guestName: `${textDirectionIsolate(share.guestName)}${share.guestName}${POP_DIRECTIONAL_ISOLATE}` }} is a guest`
         : gt`Guest link active`}
     </span>
   );

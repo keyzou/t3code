@@ -1,4 +1,12 @@
-import { GuestShareId, MessageId, RunId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import {
+  GuestShareId,
+  MessageId,
+  NodeId,
+  ProviderSessionId,
+  RunId,
+  RuntimeRequestId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
 import {
   GUEST_COMMAND_OUTPUT_ROUTE,
   GUEST_HISTORY_ROUTE,
@@ -8,6 +16,7 @@ import { GuestStreamEvent, type GuestShareView } from "@t3tools/contracts/guestS
 import {
   OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2Run,
+  type OrchestrationV2RuntimeRequest,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
@@ -123,6 +132,7 @@ const view: GuestShareView = {
   title: "Fix login",
   guestName: "Sam",
   expiresAt: "2026-10-24T10:00:00.000Z",
+  access: "approve",
   messages: [],
   model: { driver: ProviderDriverKind.make("codex"), name: "GPT-5.4", shortName: "5.4" },
 };
@@ -132,6 +142,7 @@ const opening = (
   runs: ReadonlyArray<OrchestrationV2Run>,
   turnItems: ReadonlyArray<OrchestrationV2TurnItem>,
   historyCursor?: string,
+  runtimeRequests: ReadonlyArray<OrchestrationV2RuntimeRequest> = [],
 ): ReadonlyArray<GuestStreamEvent> => [
   { type: "view", view },
   {
@@ -143,6 +154,7 @@ const opening = (
       projection: {
         ...fixture,
         runs,
+        runtimeRequests,
         turnItems,
         visibleTurnItems: turnItems.map((item, position) => ({
           position,
@@ -155,6 +167,64 @@ const opening = (
     },
   },
 ];
+
+const pendingRequest = (
+  id: string,
+  kind: OrchestrationV2RuntimeRequest["kind"],
+): OrchestrationV2RuntimeRequest => ({
+  id: RuntimeRequestId.make(id),
+  nodeId: NodeId.make(id),
+  providerTurnId: null,
+  nativeRequestRef: null,
+  kind,
+  status: "pending",
+  responseCapability: { type: "live", providerSessionId: ProviderSessionId.make("session") },
+  createdAt: started,
+  resolvedAt: null,
+});
+
+/** A running turn that asks a question, for a command's approval and for a secret. */
+const promptingThread = opening(
+  [run("run-1", 1, "running")],
+  [
+    ...items,
+    {
+      ...itemBase("ask", 5),
+      status: "waiting",
+      type: "user_input_request",
+      requestId: RuntimeRequestId.make("question"),
+      questions: [
+        {
+          id: "color",
+          header: "Color",
+          question: "Which color?",
+          options: [
+            { label: "Red", description: "Warm" },
+            { label: "Blue", description: "Cold" },
+          ],
+        },
+      ],
+    },
+    {
+      ...itemBase("approve", 6),
+      status: "waiting",
+      type: "approval_request",
+      requestId: RuntimeRequestId.make("approval"),
+      requestKind: "command",
+      prompt: "rm -rf dist",
+    },
+    {
+      ...itemBase("secret", 7),
+      status: "waiting",
+      type: "secret_request",
+      label: "Deploy token",
+      reason: "To publish the build",
+      secretStatus: "pending",
+    },
+  ],
+  undefined,
+  [pendingRequest("question", "user_input"), pendingRequest("approval", "command")],
+);
 
 const finalOutput = JSON.stringify({
   kind: "replace",
@@ -240,6 +310,114 @@ describe("GuestPage", () => {
     await expect.element(screen.getByLabelText("Model: GPT-5.4")).toBeVisible();
   });
 
+  it("the guest page follows its access level", async () => {
+    using _page = visit(`/guest?share=${SHARE_ID}`);
+    const sources: Array<EventTarget> = [];
+    using _stream = vi
+      .spyOn(window, "EventSource")
+      .mockImplementation(fakeEventSource(promptingThread, sources) as never);
+    await using screen = await render(<GuestPage />);
+    const setAccess = (access: GuestShareView["access"]) =>
+      act(() =>
+        sources[0]!.dispatchEvent(
+          new MessageEvent("message", {
+            data: encodeEvent({ type: "view", view: { ...view, access } }),
+          }),
+        ),
+      );
+
+    // The owner alone hands a secret over, whatever the level.
+    const secretIsReadOnly = async () => {
+      await expect.element(screen.getByText(/Deploy token/)).toBeVisible();
+      expect(screen.container.querySelector("input[type=password]")).toBeNull();
+      expect(screen.getByRole("button", { name: "Save securely" }).query()).toBeNull();
+    };
+    const controls = [
+      screen.getByRole("button", { name: "Approve" }),
+      screen.getByRole("button", { name: /Blue/ }),
+      screen.getByRole("button", { name: "Stop generation" }),
+    ];
+
+    await expect.element(screen.getByText("The owner approves each message")).toBeVisible();
+    for (const control of controls) expect(control.query()).toBeNull();
+    await secretIsReadOnly();
+    await setAccess("full");
+    for (const control of controls) await expect.element(control).toBeVisible();
+    await secretIsReadOnly();
+    await expect
+      .element(screen.getByText("Full access: your messages run without approval"))
+      .toBeVisible();
+    await expect
+      .element(screen.getByText("The owner approves each message"))
+      .not.toBeInTheDocument();
+    await setAccess("approve");
+    await expect.element(screen.getByText("The owner approves each message")).toBeVisible();
+    for (const control of controls) await expect.element(control).not.toBeInTheDocument();
+  });
+
+  it("a full access guest answers, approves and stops from the page", async () => {
+    using _page = visit(`/guest?share=${SHARE_ID}`);
+    const posted: Array<unknown> = [];
+    using _fetch = vi.spyOn(window, "fetch").mockImplementation(async (url, init) => {
+      if (init?.method === "POST") posted.push([url, JSON.parse(init.body as string)]);
+      return new Response(null, { status: 204 });
+    });
+    using socket = vi.spyOn(window, "WebSocket");
+    const [first, ...rest] = promptingThread;
+    using _stream = vi
+      .spyOn(window, "EventSource")
+      .mockImplementation(
+        fakeEventSource([
+          first!.type === "view" ? { type: "view", view: { ...view, access: "full" } } : first!,
+          ...rest,
+        ]) as never,
+      );
+    await using screen = await render(<GuestPage />);
+
+    // Reached and pressed with the keyboard alone.
+    const approve = screen.getByRole("button", { name: "Approve" });
+    await expect.element(approve).toBeVisible();
+    approve.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await userEvent.fill(screen.getByRole("textbox", { name: "Type your answer" }), "/logout");
+    await userEvent.keyboard("{Enter}");
+    // A draft leaves Stop beside Send, and stopping keeps it.
+    const message = screen.getByRole("textbox", { name: "Message" });
+    await userEvent.fill(message, "Then run it again");
+    const stop = screen.getByRole("button", { name: "Stop generation" });
+    await expect.element(stop).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+    stop.element().focus();
+    await userEvent.keyboard("{Enter}");
+
+    const route = (path: string) => `/api/guest/${path}?share=${SHARE_ID}`;
+    await vi.waitFor(() =>
+      expect(posted).toEqual([
+        [
+          route("respond"),
+          {
+            shareId: SHARE_ID,
+            requestId: "approval",
+            response: { type: "decision", decision: "accept" },
+          },
+        ],
+        [
+          route("respond"),
+          {
+            shareId: SHARE_ID,
+            requestId: "question",
+            response: { type: "answer", answers: { color: "/logout" } },
+          },
+        ],
+        [route("stop"), { shareId: SHARE_ID, runId: "run-1" }],
+      ]),
+    );
+    await expect.element(message).toHaveValue("Then run it again");
+    // Answered prompts wait for the stream, so a second press sends nothing.
+    await expect.element(approve).toBeDisabled();
+    expect(socket).not.toHaveBeenCalled();
+  });
+
   it("sends attached files with the message, as form data", async () => {
     using _page = visit(`/guest?share=${SHARE_ID}`);
     using fetchSpy = vi
@@ -302,6 +480,48 @@ describe("GuestPage", () => {
 
     await act(() => post.resolve(new Response(null, { status: 204 })));
     await expect.element(composer).toHaveValue("Same text");
+  });
+
+  it("tries an unchanged draft again as the same submission", async () => {
+    using _page = visit(`/guest?share=${SHARE_ID}`);
+    const posted: Array<readonly [FormDataEntryValue | null, FormDataEntryValue | null]> = [];
+    let online = false;
+    using _fetch = vi.spyOn(window, "fetch").mockImplementation(async (_url, init) => {
+      if (init?.body instanceof FormData) {
+        posted.push([init.body.get("text"), init.body.get("submissionId")]);
+        if (!online) throw new TypeError("Failed to fetch");
+      }
+      return new Response(null, { status: 204 });
+    });
+    using _stream = vi
+      .spyOn(window, "EventSource")
+      .mockImplementation(fakeEventSource(opening([run("run-1", 1, "completed")], items)) as never);
+    await using screen = await render(<GuestPage />);
+
+    const composer = screen.getByRole("textbox");
+    const send = async (count: number) => {
+      await userEvent.click(screen.getByRole("button", { name: "Send" }));
+      await vi.waitFor(() => expect(posted).toHaveLength(count));
+    };
+    await userEvent.fill(composer, "Draft");
+    await send(1);
+    await expect.element(screen.getByText("Could not reach the server.")).toBeVisible();
+    await send(2);
+    await expect.element(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+    // The first try may have arrived, so the same words typed again are a new message.
+    await userEvent.clear(composer);
+    await userEvent.fill(composer, "Draft");
+    online = true;
+    await send(3);
+    await expect.element(composer).toHaveValue("");
+    await userEvent.fill(composer, "Draft");
+    await send(4);
+
+    expect(posted.map(([text]) => text)).toEqual(["Draft", "Draft", "Draft", "Draft"]);
+    const [first, retry, retyped, next] = posted.map(([, id]) => id);
+    expect(first).toMatch(/^[0-9a-f-]{36}$/);
+    expect(retry).toBe(first);
+    expect(new Set([first, retyped, next]).size).toBe(3);
   });
 
   it("loads earlier guest turns past notifications until reaching the earlier user message", async () => {

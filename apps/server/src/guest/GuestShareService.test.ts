@@ -1,30 +1,43 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
   EventId,
+  type GuestShareId,
   MessageId,
+  NodeId,
   ProjectId,
+  ProviderSessionId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
-import { GUEST_SHARE_TTL_MS } from "@t3tools/contracts/guestShare";
+import {
+  GUEST_ROUTE_PREFIX,
+  GUEST_SHARE_PARAM,
+  GUEST_SHARE_TTL_MS,
+  type GuestShareAccess,
+  guestSessionCookieName,
+} from "@t3tools/contracts/guestShare";
 import type { GuestStreamEvent } from "@t3tools/contracts/guestStream";
 import type {
+  OrchestrationV2RuntimeRequest,
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
+import * as HttpRouter from "effect/http/HttpRouter";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -57,6 +70,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
 import * as GuestShareService from "./GuestShareService.ts";
+import * as GuestHttp from "./http.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
@@ -68,16 +82,20 @@ const adapter = {
   openSession: () => Effect.die("No provider process needed for guest shares"),
 } satisfies ProviderAdapter.ProviderAdapter["Service"];
 const layerDatabase = SqlitePersistence.layerMemory;
-const layerOrchestration = Layer.mergeAll(
-  layerDatabase,
-  ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
-  EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
-  ProviderReplayHarness.layerWithRegistry(
-    { name: "guest-share-service" },
-    ProviderAdapterRegistry.layerFromAdapters([adapter]),
-    { databaseLayer: layerDatabase, runEffectWorker: false },
-  ),
-);
+const makeLayerOrchestration = (
+  settings: Parameters<typeof ServerSettings.layerTest>[0] = {},
+  getCapabilities: ProviderAdapter.ProviderAdapter["Service"]["getCapabilities"] = adapter.getCapabilities,
+) =>
+  Layer.mergeAll(
+    layerDatabase,
+    ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
+    EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
+    ProviderReplayHarness.layerWithRegistry(
+      { name: "guest-share-service" },
+      ProviderAdapterRegistry.layerFromAdapters([{ ...adapter, getCapabilities }]),
+      { databaseLayer: layerDatabase, runEffectWorker: false, settings },
+    ),
+  );
 
 const layerConnect = (getHostname: Effect.Effect<string | null>) =>
   Layer.succeed(
@@ -133,7 +151,10 @@ const layerAnalytics = Layer.succeed(
   AnalyticsService.AnalyticsService,
   makeTestAnalytics(() => Effect.succeed(true)),
 );
-const makeLayerTest = (getHostname: Effect.Effect<string | null> = Effect.succeed("env.t3.test")) =>
+const makeLayerTest = (
+  getHostname: Effect.Effect<string | null> = Effect.succeed("env.t3.test"),
+  layerOrchestration = makeLayerOrchestration(),
+) =>
   GuestShareService.layer.pipe(
     Layer.provideMerge(
       CommandOutputHub.layer.pipe(
@@ -153,7 +174,7 @@ const layerTest = makeLayerTest();
 
 const threadId = ThreadId.make("thread:guest-share-service");
 
-const shareThreadFor = Effect.fn(function* (threadId: ThreadId) {
+const shareThreadFor = Effect.fn(function* (threadId: ThreadId, access?: GuestShareAccess) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   yield* orchestrator.dispatch({
     type: "thread.create",
@@ -170,7 +191,10 @@ const shareThreadFor = Effect.fn(function* (threadId: ThreadId) {
     creationSource: "web",
   });
   const guestShares = yield* GuestShareService.GuestShareService;
-  const { url } = yield* guestShares.create({ threadId });
+  const { url } = yield* guestShares.create({
+    threadId,
+    ...(access === undefined ? {} : { access }),
+  });
   assert.isTrue(url.startsWith("https://env.t3.test/guest#"));
   const credential = url.slice(url.indexOf("#") + 1);
   return { orchestrator, guestShares, credential };
@@ -872,14 +896,15 @@ const storedFiles = Effect.gen(function* () {
   return yield* fileSystem.readDirectory(attachmentsDir).pipe(Effect.orElseSucceed(() => []));
 });
 
-const joinedGuest = Effect.gen(function* () {
-  const shared = yield* shareThread;
+const joinGuest = Effect.fn(function* (access?: GuestShareAccess) {
+  const shared = yield* shareThreadFor(threadId, access);
   const { token: session, shareId } = yield* shared.guestShares.redeem({
     credential: shared.credential,
     name: "Sam",
   });
   return { ...shared, session, shareId };
 });
+const joinedGuest = joinGuest();
 
 const waitingMessages = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -1538,4 +1563,642 @@ it.effect(
         "unavailable",
       );
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+/** What the guest's page sends with every try of one draft. */
+const SUBMISSION_ID = "6f0e8a52-6c0b-4a1e-9a55-0d6b1f6a2c11";
+
+/** The shared thread's runs, and the messages of its guest. */
+const sharedThread = Effect.gen(function* () {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const { thread, runs, messages } = yield* orchestrator.getThreadProjection(threadId);
+  return {
+    runs,
+    guestMessages: messages.filter((message) => message.context?.guest !== undefined),
+    statuses: (thread.guestShare?.messages ?? []).map(({ text, status }) => [text, status]),
+  };
+});
+
+it.effect("a link without a level keeps approval", () =>
+  Effect.gen(function* () {
+    const { guestShares, session, shareId } = yield* joinedGuest;
+    yield* guestShares.submit(session, { shareId, text: "hi" }, []);
+    const shared = yield* sharedThread;
+    assert.deepEqual(shared.statuses, [["hi", "pending"]]);
+    assert.lengthOf(shared.runs, 0);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a stale dialog cannot change a new link", () =>
+  Effect.gen(function* () {
+    const { orchestrator, guestShares, shareId } = yield* joinedGuest;
+    const { share } = yield* guestShares.create({ threadId });
+    const error = yield* Effect.flip(guestShares.setAccess({ threadId, shareId, access: "full" }));
+    assert.equal(error.reason, "inactive");
+    const { thread } = yield* orchestrator.getThreadRecords(threadId, []);
+    assert.deepEqual(thread.guestShare, share);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("full access runs a guest message at once", () =>
+  Effect.gen(function* () {
+    const { guestShares, session, shareId } = yield* joinGuest("full");
+    yield* guestShares.submit(session, { shareId, text: "hi" }, []);
+    const shared = yield* sharedThread;
+    assert.deepEqual(shared.statuses, [["hi", "sent"]]);
+    assert.deepEqual(
+      shared.guestMessages.map((message) => message.text),
+      ["Message from guest Sam:\n\nhi"],
+    );
+    assert.deepEqual(
+      shared.runs.map((run) => run.status),
+      ["starting"],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("full access queues behind an active run", () =>
+  Effect.gen(function* () {
+    const { guestShares, session, shareId } = yield* joinGuest("full");
+    yield* guestShares.submit(session, { shareId, text: "first" }, []);
+    yield* guestShares.submit(session, { shareId, text: "second" }, []);
+    const shared = yield* sharedThread;
+    assert.deepEqual(shared.statuses, [
+      ["first", "sent"],
+      ["second", "sent"],
+    ]);
+    assert.deepEqual(
+      shared.runs.map((run) => run.status),
+      ["starting", "queued"],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("full access sends guest files", () =>
+  Effect.gen(function* () {
+    const { guestShares, session, shareId } = yield* joinGuest("full");
+    yield* guestShares.submit(session, { shareId, text: "" }, yield* uploadsOf([png("a.png")]));
+    const { guestMessages, runs } = yield* sharedThread;
+    const [file] = guestMessages[0]!.attachments;
+    assert.equal(file?.name, "a.png");
+    assert.equal(guestMessages[0]!.runId, runs[0]!.id);
+    assert.isTrue(Exit.isSuccess(yield* Effect.exit(guestShares.attachment(session, file!.id))));
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+it.effect("records nothing when a full access guest's turn is refused", () =>
+  Effect.gen(function* () {
+    const { guestShares, session, shareId } = yield* joinGuest("full");
+    const error = yield* Effect.flip(
+      guestShares.submit(session, { shareId, text: "hi" }, yield* uploadsOf([png("a.png")])),
+    );
+    assert.equal(error.reason, "rejected");
+    const shared = yield* sharedThread;
+    assert.deepEqual(shared.statuses, []);
+    assert.lengthOf(shared.runs, 0);
+    assert.deepEqual(yield* storedFiles, []);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      makeLayerTest(
+        undefined,
+        makeLayerOrchestration({
+          providerInstances: { [instanceId]: { driver: adapter.driver, enabled: false } },
+        }),
+      ),
+    ),
+  ),
+);
+
+it.effect.each(["approve", "full"] as const)("a repeated submission is one message: %s", (access) =>
+  Effect.gen(function* () {
+    const { guestShares, session, shareId } = yield* joinGuest(access);
+    const submit = guestShares.submit(
+      session,
+      { shareId, text: "hi", submissionId: SUBMISSION_ID },
+      yield* uploadsOf([png("a.png")]),
+    );
+    // The guest can press Send again while the server still works on the first request.
+    yield* Effect.all([submit, submit], { concurrency: "unbounded" });
+    yield* guestShares.setAccess({ threadId, shareId, access: "approve" });
+    yield* submit;
+
+    const { statuses, runs, guestMessages } = yield* sharedThread;
+    assert.deepEqual(statuses, [["hi", access === "full" ? "sent" : "pending"]]);
+    assert.lengthOf(runs, access === "full" ? 1 : 0);
+    assert.lengthOf(guestMessages, access === "full" ? 1 : 0);
+    assert.lengthOf(yield* storedFiles, 1);
+    const [message] = yield* waitingMessages;
+    const file = message!.attachments![0]!;
+    assert.isTrue(Exit.isSuccess(yield* Effect.exit(guestShares.attachment(session, file.id))));
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+it.effect("a submission refused for too many waiting messages can be sent again", () =>
+  Effect.gen(function* () {
+    const { orchestrator, guestShares, session, shareId } = yield* joinedGuest;
+    for (const text of ["1", "2", "3"]) yield* guestShares.submit(session, { shareId, text }, []);
+    const submit = guestShares.submit(
+      session,
+      { shareId, text: "4", submissionId: SUBMISSION_ID },
+      [],
+    );
+    assert.equal((yield* Effect.flip(submit)).reason, "busy");
+    yield* orchestrator.dispatch({
+      type: "thread.guest-message.dismiss",
+      commandId: CommandId.make("make-room"),
+      threadId,
+      guestMessageId: (yield* waitingMessages)[0]!.id,
+    });
+    yield* submit;
+    assert.deepEqual((yield* sharedThread).statuses.at(-1), ["4", "pending"]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a full access submission the provider refused can be sent again", () =>
+  Effect.gen(function* () {
+    const available = yield* Ref.make(true);
+    const getCapabilities = () =>
+      Effect.flatMap(Ref.get(available), (yes) =>
+        yes
+          ? Effect.succeed(CodexProviderCapabilities)
+          : new ProviderAdapter.ProviderAdapterCapabilitiesError({
+              driver: adapter.driver,
+              cause: "unavailable",
+            }),
+      );
+    yield* Effect.gen(function* () {
+      const { guestShares, session, shareId } = yield* joinGuest("full");
+      const submit = guestShares.submit(
+        session,
+        { shareId, text: "hi", submissionId: SUBMISSION_ID },
+        [],
+      );
+      yield* Ref.set(available, false);
+      assert.equal((yield* Effect.flip(submit)).reason, "rejected");
+      assert.deepEqual((yield* sharedThread).statuses, []);
+      yield* Ref.set(available, true);
+      yield* submit;
+      const shared = yield* sharedThread;
+      assert.deepEqual(shared.statuses, [["hi", "sent"]]);
+      assert.lengthOf(shared.runs, 1);
+    }).pipe(Effect.provide(makeLayerTest(undefined, makeLayerOrchestration({}, getCapabilities))));
+  }),
+);
+
+it.effect("a submission id means nothing to another link", () =>
+  Effect.gen(function* () {
+    const { guestShares, session, shareId } = yield* joinGuest("full");
+    yield* guestShares.submit(session, { shareId, text: "a", submissionId: SUBMISSION_ID }, []);
+    const { url } = yield* guestShares.create({ threadId });
+    const next = yield* guestShares.redeem({ credential: url.split("#")[1]!, name: "Eve" });
+    yield* guestShares.submit(
+      next.token,
+      { shareId: next.shareId, text: "b", submissionId: SUBMISSION_ID },
+      [],
+    );
+    assert.deepEqual((yield* sharedThread).statuses, [["b", "pending"]]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("raising access leaves waiting messages waiting", () =>
+  Effect.gen(function* () {
+    const { guestShares, session, shareId } = yield* joinedGuest;
+    yield* guestShares.submit(session, { shareId, text: "before" }, []);
+    yield* guestShares.setAccess({ threadId, shareId, access: "full" });
+    assert.deepEqual((yield* sharedThread).statuses, [["before", "pending"]]);
+    yield* guestShares.submit(session, { shareId, text: "after" }, []);
+    const shared = yield* sharedThread;
+    assert.deepEqual(shared.statuses, [
+      ["before", "pending"],
+      ["after", "sent"],
+    ]);
+    assert.lengthOf(shared.runs, 1);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("lowering access takes effect at once", () =>
+  Effect.gen(function* () {
+    const { guestShares, session, shareId } = yield* joinGuest("full");
+    yield* guestShares.setAccess({ threadId, shareId, access: "approve" });
+    yield* guestShares.submit(session, { shareId, text: "hi" }, []);
+    const shared = yield* sharedThread;
+    assert.deepEqual(shared.statuses, [["hi", "pending"]]);
+    assert.lengthOf(shared.runs, 0);
+    const busy = yield* busyThread(threadId);
+    yield* refusesEveryAction(guestShares, session, shareId, busy, "not_allowed");
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("access is decided at dispatch", () =>
+  Effect.gen(function* () {
+    // Authorization reads the thread, then asks Connect for the host; this runs in between.
+    const onHostCheck = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+    const hostname = Ref.getAndSet(onHostCheck, Effect.void).pipe(
+      Effect.flatten,
+      Effect.as("env.t3.test"),
+    );
+    yield* Effect.gen(function* () {
+      const { guestShares, session, shareId } = yield* joinGuest("full");
+      const lowerNext = Ref.set(
+        onHostCheck,
+        guestShares.setAccess({ threadId, shareId, access: "approve" }).pipe(Effect.orDie),
+      );
+      yield* lowerNext;
+      yield* guestShares.submit(session, { shareId, text: "hi" }, []);
+      const shared = yield* sharedThread;
+      assert.deepEqual(shared.statuses, [["hi", "pending"]]);
+      assert.lengthOf(shared.runs, 0);
+
+      const busy = yield* busyThread(threadId);
+      for (const action of guestActions(guestShares, session, shareId, busy)) {
+        yield* guestShares.setAccess({ threadId, shareId, access: "full" });
+        yield* lowerNext;
+        assert.equal((yield* Effect.flip(action)).reason, "not_allowed");
+      }
+      yield* assertUntouched(busy);
+    }).pipe(Effect.provide(makeLayerTest(hostname)));
+  }),
+);
+
+/** The agent waits for an answer or an approval in a thread. */
+const askIn = Effect.fn(function* (
+  threadId: ThreadId,
+  name: string,
+  kind: OrchestrationV2RuntimeRequest["kind"],
+  responseMode: "live" | "message" = "live",
+) {
+  const eventSink = yield* EventSink.EventSinkV2;
+  const now = yield* DateTime.now;
+  const requestId = RuntimeRequestId.make(`request:${name}`);
+  const nodeId = NodeId.make(`node:${name}`);
+  const providerSessionId = ProviderSessionId.make(`provider-session:${threadId}`);
+  const base = { threadId, providerInstanceId: instanceId, occurredAt: now };
+  const itemBase = {
+    id: TurnItemId.make(`item:${name}`),
+    threadId,
+    runId: null,
+    nodeId,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 1,
+    status: "waiting" as const,
+    title: null,
+    startedAt: now,
+    completedAt: null,
+    updatedAt: now,
+    requestId,
+  };
+  yield* eventSink.write({
+    events: [
+      {
+        ...base,
+        id: EventId.make(`event:session:${name}`),
+        type: "provider-session.attached",
+        payload: {
+          id: providerSessionId,
+          driver: adapter.driver,
+          providerInstanceId: instanceId,
+          status: "ready",
+          cwd: "/tmp/guest",
+          model: "gpt-5.1-codex",
+          capabilities: CodexProviderCapabilities,
+          createdAt: now,
+          updatedAt: now,
+          lastError: null,
+        },
+      },
+      {
+        ...base,
+        id: EventId.make(`event:request:${name}`),
+        type: "runtime-request.updated",
+        payload: {
+          id: requestId,
+          nodeId,
+          providerTurnId: null,
+          nativeRequestRef: null,
+          kind,
+          status: "pending",
+          responseCapability:
+            responseMode === "message" ? { type: "message" } : { type: "live", providerSessionId },
+          createdAt: now,
+          resolvedAt: null,
+        },
+      },
+      {
+        ...base,
+        id: EventId.make(`event:item:${name}`),
+        type: "turn-item.updated",
+        payload:
+          kind === "user_input"
+            ? {
+                ...itemBase,
+                type: "user_input_request",
+                questions: [
+                  { id: "color", header: "Color", question: "Which color?", options: [] },
+                ],
+              }
+            : { ...itemBase, type: "approval_request", requestKind: "command", prompt: "rm x" },
+      },
+    ],
+  });
+  return requestId;
+});
+
+const requestIn = Effect.fn(function* (threadId: ThreadId, requestId: RuntimeRequestId) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const { runtimeRequests } = yield* orchestrator.getThreadProjection(threadId);
+  return runtimeRequests.find((request) => request.id === requestId)!;
+});
+
+const answer = (text: string) => ({ type: "answer" as const, answers: { color: text } });
+
+it.effect("full access answers a question", () =>
+  Effect.gen(function* () {
+    const { guestShares, session, shareId } = yield* joinGuest("full");
+    const requestId = yield* askIn(threadId, "color", "user_input");
+    yield* guestShares.respond(session, { shareId, requestId, response: answer("Blue") });
+    const request = yield* requestIn(threadId, requestId);
+    assert.equal(request.status, "resolved");
+    assert.deepEqual(request.answers, { color: "Blue" });
+    // The recorded answer is the guest's, not the owner's.
+    const [message] = (yield* sharedThread).guestMessages;
+    assert.equal(message?.context?.guest?.name, "Sam");
+    assert.equal(message?.text, "Message from guest Sam:\n\nWhich color?\nBlue");
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("full access dismisses a question", () =>
+  Effect.gen(function* () {
+    const { guestShares, session, shareId } = yield* joinGuest("full");
+    const requestId = yield* askIn(threadId, "color", "user_input", "message");
+    yield* guestShares.respond(session, { shareId, requestId, response: { type: "dismiss" } });
+    const request = yield* requestIn(threadId, requestId);
+    assert.deepEqual([request.status, request.decision], ["resolved", "cancel"]);
+    // Dismissing sends the agent nothing, as when the owner dismisses.
+    assert.lengthOf((yield* sharedThread).runs, 0);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("full access resolves approvals", () =>
+  Effect.gen(function* () {
+    const { guestShares, session, shareId } = yield* joinGuest("full");
+    for (const decision of ["accept", "decline"] as const) {
+      const requestId = yield* askIn(threadId, decision, "command");
+      const response = { type: "decision" as const, decision };
+      yield* guestShares.respond(session, { shareId, requestId, response });
+      const request = yield* requestIn(threadId, requestId);
+      assert.deepEqual([request.status, request.decision], ["resolved", decision]);
+    }
+    // A provider sign-in waits for the owner, whatever the level.
+    const requestId = yield* askIn(threadId, "sign-in", "auth_refresh");
+    const refused = yield* Effect.flip(
+      guestShares.respond(session, {
+        shareId,
+        requestId,
+        response: { type: "decision", decision: "accept" },
+      }),
+    );
+    assert.equal(refused.reason, "prompt_closed");
+  }).pipe(Effect.provide(layerTest)),
+);
+
+/** Posts to the guest routes with the guest's cookie, as the page does. */
+const guestPost = Effect.fn(function* (session: string, shareId: GuestShareId) {
+  const guestShares = yield* GuestShareService.GuestShareService;
+  const { handler, dispose } = HttpRouter.toWebHandler(
+    GuestHttp.layer.pipe(
+      Layer.provideMerge(Layer.succeed(GuestShareService.GuestShareService, guestShares)),
+      Layer.provideMerge(
+        Layer.mergeAll(NodeHttpPlatform.layer, NodeServices.layer, NodeCrypto.layerDigest),
+      ),
+    ),
+    { disableLogger: true },
+  );
+  yield* Effect.addFinalizer(() => Effect.promise(dispose));
+  return (path: string, body: object) =>
+    Effect.promise(() =>
+      handler(
+        new Request(
+          `http://localhost${GUEST_ROUTE_PREFIX}/${path}?${GUEST_SHARE_PARAM}=${shareId}`,
+          {
+            method: "POST",
+            headers: {
+              cookie: `${guestSessionCookieName(shareId)}=${session}`,
+              ...(body instanceof FormData ? {} : { "content-type": "application/json" }),
+            },
+            body: body instanceof FormData ? body : JSON.stringify({ shareId, ...body }),
+          },
+        ),
+      ),
+    );
+});
+
+it.live("the message route takes a submission id from form data, or none", () =>
+  Effect.gen(function* () {
+    const { session, shareId } = yield* joinGuest();
+    const post = yield* guestPost(session, shareId);
+    const submit = (text: string, submissionId?: string) => {
+      const form = new FormData();
+      form.append("shareId", shareId);
+      form.append("text", text);
+      if (submissionId !== undefined) form.append("submissionId", submissionId);
+      return Effect.map(post("messages", form), (response) => response.status);
+    };
+    assert.equal(yield* submit("once", SUBMISSION_ID), 204);
+    assert.equal(yield* submit("once", SUBMISSION_ID), 204);
+    assert.equal(yield* submit("bad", "x".repeat(5_000)), 400);
+    // A page loaded before ids existed sends none.
+    assert.equal(yield* submit("old page"), 204);
+    assert.equal(yield* submit("old page"), 204);
+    assert.deepEqual((yield* sharedThread).statuses, [
+      ["once", "pending"],
+      ["old page", "pending"],
+      ["old page", "pending"],
+    ]);
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+// Live: the web handler runs on the real clock, which must agree with the link's expiry.
+it.live("guests cannot always allow", () =>
+  Effect.gen(function* () {
+    const { session, shareId } = yield* joinGuest("full");
+    const post = yield* guestPost(session, shareId);
+    const requestId = yield* askIn(threadId, "command", "command");
+    const decide = (decision: string) =>
+      post("respond", { requestId, response: { type: "decision", decision } });
+    assert.equal((yield* decide("acceptAlways")).status, 400);
+    assert.equal((yield* requestIn(threadId, requestId)).status, "pending");
+    assert.equal((yield* decide("acceptForSession")).status, 204);
+    assert.equal((yield* requestIn(threadId, requestId)).decision, "acceptForSession");
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+/** A thread whose agent works, with a question and an approval open. */
+const busyThread = Effect.fn(function* (threadId: ThreadId) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  yield* orchestrator.dispatch({
+    type: "message.dispatch",
+    commandId: CommandId.make(`owner-message:${threadId}`),
+    threadId,
+    messageId: MessageId.make(`message:${threadId}`),
+    text: "Build it",
+    attachments: [],
+    dispatchMode: { type: "queue_after_active" },
+    createdBy: "user",
+    creationSource: "web",
+  });
+  const question = yield* askIn(threadId, `question:${threadId}`, "user_input", "message");
+  const approval = yield* askIn(threadId, `approval:${threadId}`, "command");
+  const { runs } = yield* orchestrator.getThreadProjection(threadId);
+  return { threadId, question, approval, runId: runs[0]!.id };
+});
+type BusyThread = Effect.Success<ReturnType<typeof busyThread>>;
+
+/** Every action of a full access guest on a busy thread. */
+const guestActions = (
+  guestShares: GuestShareService.GuestShareService["Service"],
+  session: string,
+  shareId: GuestShareId,
+  { question, approval, runId }: BusyThread,
+) => [
+  guestShares.respond(session, { shareId, requestId: question, response: answer("Blue") }),
+  guestShares.respond(session, {
+    shareId,
+    requestId: question,
+    response: { type: "dismiss" },
+  }),
+  guestShares.respond(session, {
+    shareId,
+    requestId: approval,
+    response: { type: "decision", decision: "accept" },
+  }),
+  guestShares.stop(session, { shareId, runId }),
+];
+
+/** The question and the approval still wait, and the run still goes on. */
+const assertUntouched = Effect.fn(function* ({ threadId, question, approval, runId }: BusyThread) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  assert.equal((yield* requestIn(threadId, question)).status, "pending");
+  assert.equal((yield* requestIn(threadId, approval)).status, "pending");
+  const { runs } = yield* orchestrator.getThreadProjection(threadId);
+  assert.equal(runs.find((run) => run.id === runId)?.status, "starting");
+});
+
+const refusesEveryAction = Effect.fn(function* (
+  guestShares: GuestShareService.GuestShareService["Service"],
+  session: string,
+  shareId: GuestShareId,
+  busy: BusyThread,
+  reason: GuestShareService.GuestShareAccessError["reason"],
+) {
+  for (const action of guestActions(guestShares, session, shareId, busy)) {
+    assert.equal((yield* Effect.flip(action)).reason, reason);
+  }
+  yield* assertUntouched(busy);
+});
+
+it.effect("approval links stay read-only for prompts", () =>
+  Effect.gen(function* () {
+    const { guestShares, session, shareId } = yield* joinedGuest;
+    const busy = yield* busyThread(threadId);
+    yield* refusesEveryAction(guestShares, session, shareId, busy, "not_allowed");
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("guests act only on the shared thread", () =>
+  Effect.gen(function* () {
+    const { orchestrator, guestShares, session, shareId } = yield* joinGuest("full");
+    const { runId } = yield* busyThread(threadId);
+    const { runs } = yield* orchestrator.getThreadProjection(threadId);
+    yield* orchestrator.dispatch({
+      type: "delegated_task.request",
+      commandId: CommandId.make("delegate"),
+      parentThreadId: threadId,
+      parentRunId: runId,
+      parentNodeId: runs[0]!.rootNodeId!,
+      task: "Check the sources",
+      modelSelection: { instanceId, model: "gpt-5.1-codex" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+    const { subagents } = yield* orchestrator.getThreadProjection(threadId);
+    const child = subagents[0]!.childThreadId!;
+    const other = ThreadId.make("thread:other");
+    yield* shareThreadFor(other, "full");
+    for (const elsewhere of [child, other]) {
+      const busy = yield* busyThread(elsewhere);
+      const reasons = yield* Effect.forEach(
+        guestActions(guestShares, session, shareId, busy),
+        (action) => Effect.map(Effect.flip(action), (error) => error.reason),
+      );
+      assert.deepEqual(reasons, ["prompt_closed", "prompt_closed", "prompt_closed", "run_ended"]);
+      yield* assertUntouched(busy);
+    }
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a guest answer is never a command", () =>
+  Effect.gen(function* () {
+    const { guestShares, session, shareId } = yield* joinGuest("full");
+    for (const text of ["/logout", "/compact"]) {
+      const requestId = yield* askIn(threadId, text, "user_input", "message");
+      yield* guestShares.respond(session, { shareId, requestId, response: answer(text) });
+      const message = (yield* sharedThread).guestMessages.at(-1);
+      assert.equal(message?.text, `Message from guest Sam:\n\nWhich color?\n${text}`);
+      assert.equal(message?.context?.guest?.name, "Sam");
+    }
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("full access stops a run", () =>
+  Effect.gen(function* () {
+    const { guestShares, session, shareId } = yield* joinGuest("full");
+    const { runId } = yield* busyThread(threadId);
+    yield* guestShares.submit(session, { shareId, text: "next" }, []);
+    yield* guestShares.stop(session, { shareId, runId });
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const { runs } = yield* orchestrator.getThreadProjection(threadId);
+    assert.deepEqual(
+      runs.map((run) => [run.status, run.queueHeld === true]),
+      [
+        ["interrupted", false],
+        ["queued", true],
+      ],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each(["closed", "expired"] as const)("an ended link refuses every action: %s", (end) =>
+  Effect.gen(function* () {
+    // As above: runs after authorization reads the thread, before the action is dispatched.
+    const onHostCheck = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+    const hostname = Ref.getAndSet(onHostCheck, Effect.void).pipe(
+      Effect.flatten,
+      Effect.as("env.t3.test"),
+    );
+    yield* Effect.gen(function* () {
+      const { orchestrator, guestShares, session, shareId } = yield* joinGuest("full");
+      const busy = yield* busyThread(threadId);
+      const endLink =
+        end === "expired"
+          ? TestClock.adjust(GUEST_SHARE_TTL_MS)
+          : orchestrator
+              .dispatch({
+                type: "thread.guest-share.close",
+                commandId: CommandId.make("close"),
+                threadId,
+              })
+              .pipe(Effect.orDie);
+      const [first, ...rest] = guestActions(guestShares, session, shareId, busy);
+      yield* Ref.set(onHostCheck, endLink);
+      assert.equal((yield* Effect.flip(first!)).reason, "inactive");
+      for (const action of rest) assert.equal((yield* Effect.flip(action)).reason, "inactive");
+      yield* assertUntouched(busy);
+    }).pipe(Effect.provide(makeLayerTest(hostname)));
+  }),
 );

@@ -752,7 +752,7 @@ export function makePendingRequestsSelector() {
   let previous: Pick<OrchestrationV2ThreadProjection, "runtimeRequests" | "turnItems"> | null =
     null;
   let value: PendingThreadRequests | null = null;
-  return (state: EnvironmentThreadState): PendingThreadRequests | null => {
+  return (state: Pick<EnvironmentThreadState, "data">): PendingThreadRequests | null => {
     const projection = Option.getOrNull(state.data);
     if (projection === null) {
       previousSourceRequests = null;

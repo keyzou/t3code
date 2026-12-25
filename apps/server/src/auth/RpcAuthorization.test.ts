@@ -14,6 +14,7 @@ import {
 } from "@t3tools/contracts/auth";
 import {
   EnvironmentId,
+  GuestShareId,
   ProjectId,
   ThreadId,
   TurnItemId,
@@ -21,6 +22,7 @@ import {
   MessageId,
   RunId,
 } from "@t3tools/contracts/baseSchemas";
+import { GuestShareCreateError } from "@t3tools/contracts/guestShare";
 import { IssueTrackerKind } from "@t3tools/contracts/issue";
 import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -372,8 +374,13 @@ it.effect("hands out a link code or a guest link only within what the session it
           tag,
         ): tag is Exclude<
           keyof typeof RPC_REQUIRED_SCOPES,
-          typeof WS_METHODS.peerLinksPairLink | typeof WS_METHODS.guestShareCreate
-        > => tag !== WS_METHODS.peerLinksPairLink && tag !== WS_METHODS.guestShareCreate,
+          | typeof WS_METHODS.peerLinksPairLink
+          | typeof WS_METHODS.guestShareCreate
+          | typeof WS_METHODS.guestShareSetAccess
+        > =>
+          tag !== WS_METHODS.peerLinksPairLink &&
+          tag !== WS_METHODS.guestShareCreate &&
+          tag !== WS_METHODS.guestShareSetAccess,
       ),
     );
     let handled = 0;
@@ -395,11 +402,26 @@ it.effect("hands out a link code or a guest link only within what the session it
       group.toLayerHandler(WS_METHODS.guestShareCreate, () =>
         Effect.sync(() => handled++).pipe(Effect.andThen(Effect.die("no share in this test"))),
       ),
+      group.toLayerHandler(WS_METHODS.guestShareSetAccess, () =>
+        Effect.sync(() => {
+          handled++;
+        }),
+      ),
     );
     const clientWith = (scopes: Parameters<typeof RpcAuthorization.layer>[0]) =>
       RpcTest.makeClient(group).pipe(
         Effect.provide(Layer.merge(handlers, RpcAuthorization.layer(scopes))),
       );
+
+    // changing access needs access:write
+    const setAccess = { threadId, shareId: GuestShareId.make("share-1"), access: "full" } as const;
+    const operator = yield* clientWith([AuthOrchestrationReadScope, AuthOrchestrationOperateScope]);
+    expect(
+      yield* operator[WS_METHODS.guestShareSetAccess](setAccess).pipe(Effect.flip),
+    ).toMatchObject({
+      _tag: "EnvironmentAuthorizationError",
+      requiredPermission: AuthAccessWriteScope,
+    });
 
     // Managing access alone is not running agents or reading threads.
     const manager = yield* clientWith([AuthAccessWriteScope]);
@@ -410,6 +432,9 @@ it.effect("hands out a link code or a guest link only within what the session it
     ).toMatchObject({ requiredPermission: AuthOrchestrationReadScope });
     expect(
       yield* manager[WS_METHODS.guestShareCreate]({ threadId }).pipe(Effect.flip),
+    ).toMatchObject({ requiredPermission: AuthOrchestrationReadScope });
+    expect(
+      yield* manager[WS_METHODS.guestShareSetAccess](setAccess).pipe(Effect.flip),
     ).toMatchObject({ requiredPermission: AuthOrchestrationReadScope });
 
     const supervisor = yield* clientWith([
@@ -431,6 +456,69 @@ it.effect("hands out a link code or a guest link only within what the session it
     expect(handled).toBe(1);
     yield* supervisor[WS_METHODS.guestShareCreate]({ threadId }).pipe(Effect.exit);
     expect(handled).toBe(2);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("full access needs orchestration:operate", () =>
+  Effect.gen(function* () {
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (
+          tag,
+        ): tag is Exclude<
+          keyof typeof RPC_REQUIRED_SCOPES,
+          typeof WS_METHODS.guestShareCreate | typeof WS_METHODS.guestShareSetAccess
+        > => tag !== WS_METHODS.guestShareCreate && tag !== WS_METHODS.guestShareSetAccess,
+      ),
+    );
+    const handled: Array<string> = [];
+    const handlers = Layer.mergeAll(
+      group.toLayerHandler(WS_METHODS.guestShareCreate, ({ access }) =>
+        Effect.suspend(() => {
+          handled.push(`create ${access}`);
+          return new GuestShareCreateError({ reason: "disabled" });
+        }),
+      ),
+      group.toLayerHandler(WS_METHODS.guestShareSetAccess, ({ access }) =>
+        Effect.sync(() => {
+          handled.push(`set ${access}`);
+        }),
+      ),
+    );
+    const clientWith = (scopes: Parameters<typeof RpcAuthorization.layer>[0]) =>
+      RpcTest.makeClient(group).pipe(
+        Effect.provide(Layer.merge(handlers, RpcAuthorization.layer(scopes))),
+      );
+    const threadId = ThreadId.make("thread-1");
+    const shareId = GuestShareId.make("share-1");
+    const denied = {
+      _tag: "EnvironmentAuthorizationError",
+      requiredPermission: AuthOrchestrationOperateScope,
+    };
+
+    const sharer = yield* clientWith([AuthAccessWriteScope, AuthOrchestrationReadScope]);
+    expect(
+      yield* sharer[WS_METHODS.guestShareCreate]({ threadId, access: "full" }).pipe(Effect.flip),
+    ).toMatchObject(denied);
+    expect(
+      yield* sharer[WS_METHODS.guestShareSetAccess]({ threadId, shareId, access: "full" }).pipe(
+        Effect.flip,
+      ),
+    ).toMatchObject(denied);
+    expect(handled).toEqual([]);
+    yield* sharer[WS_METHODS.guestShareCreate]({ threadId }).pipe(Effect.flip);
+    yield* sharer[WS_METHODS.guestShareCreate]({ threadId, access: "approve" }).pipe(Effect.flip);
+    yield* sharer[WS_METHODS.guestShareSetAccess]({ threadId, shareId, access: "approve" });
+    expect(handled).toEqual(["create undefined", "create approve", "set approve"]);
+
+    const operator = yield* clientWith([
+      AuthAccessWriteScope,
+      AuthOrchestrationReadScope,
+      AuthOrchestrationOperateScope,
+    ]);
+    yield* operator[WS_METHODS.guestShareCreate]({ threadId, access: "full" }).pipe(Effect.flip);
+    yield* operator[WS_METHODS.guestShareSetAccess]({ threadId, shareId, access: "full" });
+    expect(handled.slice(3)).toEqual(["create full", "set full"]);
   }).pipe(Effect.scoped),
 );
 

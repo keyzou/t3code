@@ -4101,6 +4101,8 @@
       }
     ]
   ],
+  "5dcf6608d903365e": "Jede Nachricht genehmigen",
+  "14b8ad63e83e6cae": "Der Gast kann den Agenten im Berechtigungsmodus dieses Threads Befehle auf diesem Rechner ausführen lassen und dessen Anfragen genehmigen.",
   "12ebc88b678d7a97": "Issues dieses Hosts können noch nicht angezeigt werden.",
   "bee6095ec0820dd2": "Nicht verbunden. Füge deinen persönlichen API-Schlüssel hinzu, um die Issues aufzulisten.",
   "6c9e9697e0097edd": "Nicht verbunden. Füge dein API-Token hinzu, um die Issues aufzulisten.",
@@ -7196,6 +7198,7 @@
   "fc276e57fc0e5c99": "Link konnte nicht geteilt werden",
   "3e1fb0fa426dd629": "Kopiere ihn stattdessen.",
   "c0a91279ab9b7a3e": "Sende ihn an eine Person. Er kann einmal verwendet werden und läuft nach 24 Stunden ab.",
+  "971bc05a59c0fbf3": "Der Gast sieht den Thread wie du, einschließlich Befehlsausgabe und Überlegungen des Agenten.",
   "356ec2ce33231586": "Der Gast sieht den Thread genauso wie du, einschließlich Befehlsausgaben und der Überlegungen des Agenten. Jede Nachricht, die der Gast sendet, wartet auf dich.",
   "11bb30071c8d00e4": "Der Link kann einmal verwendet werden und läuft nach 24 Stunden ab.",
   "f174b5d3c91658f9": "Der Thread zieht mit seiner Unterhaltung und seinem Code um, einschließlich nicht gepushter Commits und nicht committeter Änderungen. Diese Kopie wird schreibgeschützt.",
@@ -7736,6 +7739,11 @@
   "15cf1e5f6faf65ee": "Keine Stimme passt.",
   "2a2fa55f8a6965af": "Zielvorgabe",
   "a49ef781dc54ea85": "Ziel kopieren",
+  "35ceda06faa027af": "Gastzugriff konnte nicht geändert werden",
+  "2f5cf96240a87c0e": "Diesem Gast Vollzugriff geben?",
+  "9918c4eb72dfa78f": "Vollzugriff geben",
+  "fad96d1e3dba660d": ["Gastzugriff: ", ["level"]],
+  "6d1bab199e4ff625": "Gastzugriff",
   "8a4854e7c82b6069": "Zeigt die Zielvorgabe und die Nutzung an",
   "48be2e3b88eaa9d1": "Auswählen",
   "eef86042b35e9374": "Threads auswählen",

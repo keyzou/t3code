@@ -18,6 +18,11 @@ import { imageMimeType } from "@t3tools/shared/image";
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
+import { makePendingRequestsSelector } from "@t3tools/client-runtime/state/threads";
+import type {
+  ThreadPendingApproval,
+  ThreadPendingUserInput,
+} from "@t3tools/client-runtime/state/thread-requests";
 import {
   applyThreadHistoryPage,
   applyThreadStreamItem,
@@ -31,7 +36,7 @@ export interface GuestStreamState extends ThreadStreamState {
   readonly view: GuestShareView | null;
   readonly ended: boolean;
   /**
-   * Messages this page saw waiting that have no transcript row yet. Survives reconnects, and a
+   * Messages this page saw waiting or arriving that have no transcript row yet. Survives reconnects, and a
    * message leaves once its row arrives, so a later bounded snapshot cannot bring it back.
    */
   readonly awaitingRowIds: ReadonlySet<GuestMessageId>;
@@ -47,13 +52,24 @@ export const initialGuestStreamState: GuestStreamState = {
 const guestMessageIdOf = (item: OrchestrationV2TurnItem) =>
   item.type === "user_message" ? item.context?.guest?.guestMessageId : undefined;
 
-function withPendingFrom(
+/**
+ * Messages that wait for the owner, and those a full access guest just sent: they are never
+ * pending, and one queued behind a run gets its row only when its turn starts. In the first view
+ * a sent message may be old history, so only one that was not there before counts.
+ */
+function withWaitingFrom(
   awaiting: ReadonlySet<GuestMessageId>,
+  previous: GuestShareView | null,
   view: GuestShareView,
 ): ReadonlySet<GuestMessageId> {
-  const pending = view.messages.filter((message) => message.status === "pending");
-  if (pending.every((message) => awaiting.has(message.id))) return awaiting;
-  return new Set([...awaiting, ...pending.map((message) => message.id)]);
+  const known = new Set(previous?.messages.map((message) => message.id));
+  const waiting = view.messages.filter(
+    (message) =>
+      message.status === "pending" ||
+      (previous !== null && message.status === "sent" && !known.has(message.id)),
+  );
+  if (waiting.every((message) => awaiting.has(message.id))) return awaiting;
+  return new Set([...awaiting, ...waiting.map((message) => message.id)]);
 }
 
 /** A snapshot keeps each queued run's message, so a page opened while one waits learns of it. */
@@ -134,7 +150,7 @@ export function applyGuestStreamEvent(
       return {
         ...state,
         view: event.view,
-        awaitingRowIds: withPendingFrom(state.awaitingRowIds, event.view),
+        awaitingRowIds: withWaitingFrom(state.awaitingRowIds, state.view, event.view),
       };
     case "thread": {
       const next = applyThreadStreamItem(state, event.item);
@@ -186,6 +202,52 @@ export function unplacedGuestMessages(
   const unplaced = candidates.filter((message) => !placed.has(message.id));
   if (unplaced.length === 0) return EMPTY_GUEST_MESSAGES;
   return unplaced.toSorted((a, b) => a.submittedAt.localeCompare(b.submittedAt));
+}
+
+export interface GuestPrompts {
+  readonly approvals: ReadonlyArray<ThreadPendingApproval>;
+  /** The question that has waited longest, which the page asks first. */
+  readonly question: ThreadPendingUserInput | null;
+}
+
+const NO_GUEST_PROMPTS: GuestPrompts = { approvals: [], question: null };
+
+/**
+ * What a full access guest may answer, oldest first. "Always allow" is left out: it outlives the
+ * link, so the server refuses it. The value keeps its identity while the prompts do, so streaming
+ * text does not re-render the timeline's rows.
+ */
+export function createGuestPrompts() {
+  const selectPending = makePendingRequestsSelector();
+  let previous: ReturnType<typeof selectPending> = null;
+  let prompts = NO_GUEST_PROMPTS;
+  return (projection: OrchestrationV2ThreadProjection): GuestPrompts => {
+    const pending = selectPending({ data: Option.some(projection) });
+    if (pending === previous) return prompts;
+    previous = pending;
+    const oldestFirst = <T extends { readonly createdAt: string }>(waiting: ReadonlyArray<T>) =>
+      waiting.toSorted((a, b) => a.createdAt.localeCompare(b.createdAt));
+    prompts =
+      pending === null
+        ? NO_GUEST_PROMPTS
+        : {
+            approvals: oldestFirst(pending.approvals).map((approval) =>
+              approval.options === undefined
+                ? approval
+                : {
+                    ...approval,
+                    options: approval.options.filter(
+                      (option) => option.decision !== "acceptAlways",
+                    ),
+                  },
+            ),
+            question:
+              oldestFirst(pending.userInputs).find(
+                (question) => question.responseCapability !== "not_resumable",
+              ) ?? null,
+          };
+    return prompts;
+  };
 }
 
 /** "23h left" or "5m left", rounded down but never below "1m left" before expiry. */

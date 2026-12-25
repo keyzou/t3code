@@ -5,15 +5,19 @@ import {
   GuestMessageId,
   GuestShareId,
   IsoDateTime,
+  RunId,
+  RuntimeRequestId,
   ThreadId,
   TrimmedNonEmptyString,
   TrimmedString,
 } from "./baseSchemas.ts";
+import { ProviderApprovalDecision } from "./providerPolicy.ts";
 
 /**
- * A guest share lets one unauthenticated browser watch a thread over T3 Connect and propose
- * messages the owner must send or dismiss. The thread projection holds this public state; the
- * credentials are derived from the share id with a server key and never stored.
+ * A guest share lets one unauthenticated browser watch a thread over T3 Connect and send it
+ * messages, which wait for the owner or run at once as its `GuestShareAccess` says. The thread
+ * projection holds this public state; the credentials are derived from the share id with a server
+ * key and never stored.
  */
 export const GUEST_SHARE_TTL_MS = 24 * 60 * 60 * 1000;
 export const GUEST_MESSAGE_MAX_LENGTH = 4_000;
@@ -40,6 +44,14 @@ export const ThreadGuestMessage = Schema.Struct({
 });
 export type ThreadGuestMessage = typeof ThreadGuestMessage.Type;
 
+/**
+ * What the guest may do. `approve`: messages wait for the owner. `full`: messages run at once, and
+ * the guest answers prompts and stops the current run.
+ * The orchestrator reads it again when it runs a guest's command, so a lowered level wins.
+ */
+export const GuestShareAccess = Schema.Literals(["approve", "full"]);
+export type GuestShareAccess = typeof GuestShareAccess.Type;
+
 export const ThreadGuestShare = Schema.Struct({
   id: GuestShareId,
   /** The T3 Connect tunnel hostname the link points at. Guest routes require it to still serve. */
@@ -49,13 +61,22 @@ export const ThreadGuestShare = Schema.Struct({
   /** Set once, when the guest redeems the link. */
   guestName: Schema.NullOr(TrimmedNonEmptyString),
   messages: Schema.Array(ThreadGuestMessage),
+  /** Absent on older shares; read it with `guestShareAccess`. */
+  access: Schema.optional(GuestShareAccess),
 });
 export type ThreadGuestShare = typeof ThreadGuestShare.Type;
+
+export const guestShareAccess = (share: Pick<ThreadGuestShare, "access">): GuestShareAccess =>
+  share.access ?? "approve";
 
 export const pendingGuestMessageCount = (share: ThreadGuestShare | null | undefined): number =>
   share?.messages.filter((message) => message.status === "pending").length ?? 0;
 
-export const GuestShareCreateInput = Schema.Struct({ threadId: ThreadId });
+export const GuestShareCreateInput = Schema.Struct({
+  threadId: ThreadId,
+  /** Defaults to `approve`. Older servers ignore it; see the `guestShareAccess` capability. */
+  access: Schema.optional(GuestShareAccess),
+});
 export type GuestShareCreateInput = typeof GuestShareCreateInput.Type;
 
 export const GuestShareCreateResult = Schema.Struct({
@@ -89,6 +110,28 @@ export class GuestShareCreateError extends Schema.TaggedError<GuestShareCreateEr
   }
 }
 
+/** Names the share the caller saw, so a stale dialog cannot change the link that replaced it. */
+export const GuestShareSetAccessInput = Schema.Struct({
+  threadId: ThreadId,
+  shareId: GuestShareId,
+  access: GuestShareAccess,
+});
+export type GuestShareSetAccessInput = typeof GuestShareSetAccessInput.Type;
+
+const GUEST_SHARE_SET_ACCESS_MESSAGES = {
+  inactive: "This guest link has ended or was replaced.",
+  failed: "Failed to change what the guest can do.",
+} as const;
+
+export class GuestShareSetAccessError extends Schema.TaggedError<GuestShareSetAccessError>()(
+  "GuestShareSetAccessError",
+  { reason: Schema.Literals(["inactive", "failed"]) },
+) {
+  override get message(): string {
+    return GUEST_SHARE_SET_ACCESS_MESSAGES[this.reason];
+  }
+}
+
 // The name lands in the agent's attribution line, so it must stay one plain line, and the owner
 // reads it, so direction overrides cannot make it look like another name.
 const NAME_BREAKING_CHARACTER = /[\p{Cc}\p{Zl}\p{Zp}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/u;
@@ -113,8 +156,44 @@ export const GuestSubmitRequest = Schema.Struct({
       of reaching the new one. */
   shareId: GuestShareId,
   text: TrimmedString.check(Schema.isMaxLength(GUEST_MESSAGE_MAX_LENGTH)),
+  /** The same on every try of one draft, so a retry after a lost response is not a second
+      message. Absent from pages loaded before it existed. */
+  submissionId: Schema.optional(Schema.String.check(Schema.isUUID())),
 });
 export type GuestSubmitRequest = typeof GuestSubmitRequest.Type;
+
+const GuestAnswerText = Schema.String.check(Schema.isMaxLength(GUEST_MESSAGE_MAX_LENGTH));
+
+/** What a full access guest may reply to a prompt of the shared thread. */
+export const GuestPromptResponse = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("answer"),
+    /** Text or chosen options, keyed by question id. */
+    answers: Schema.Record(
+      Schema.String,
+      Schema.Union([GuestAnswerText, Schema.Array(GuestAnswerText)]),
+    ),
+  }),
+  Schema.Struct({ type: Schema.Literal("dismiss") }),
+  Schema.Struct({
+    type: Schema.Literal("decision"),
+    /** Never `acceptAlways`: what it allows outlives the link. */
+    decision: ProviderApprovalDecision.pick(["accept", "acceptForSession", "decline", "cancel"]),
+  }),
+]);
+export type GuestPromptResponse = typeof GuestPromptResponse.Type;
+
+/** `shareId` is the share the page shows, as for a message. */
+export const GuestRespondRequest = Schema.Struct({
+  shareId: GuestShareId,
+  requestId: RuntimeRequestId,
+  response: GuestPromptResponse,
+});
+export type GuestRespondRequest = typeof GuestRespondRequest.Type;
+
+/** Names the run the page shows, so a late Stop cannot end the turn that came after it. */
+export const GuestStopRequest = Schema.Struct({ shareId: GuestShareId, runId: RunId });
+export type GuestStopRequest = typeof GuestStopRequest.Type;
 
 export const GUEST_ROUTE_PREFIX = "/api/guest";
 /** The guest page and guest routes name the share they mean with this query parameter. */

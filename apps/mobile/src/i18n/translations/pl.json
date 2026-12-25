@@ -4336,6 +4336,8 @@
       }
     ]
   ],
+  "5dcf6608d903365e": "Zatwierdzaj każdą wiadomość",
+  "14b8ad63e83e6cae": "Gość może zlecać agentowi uruchamianie poleceń na tym komputerze w trybie uprawnień tego wątku i może zatwierdzać jego prośby.",
   "12ebc88b678d7a97": "Zgłoszeń nie można jeszcze przeglądać dla tego hosta.",
   "bee6095ec0820dd2": "Nie połączono. Dodaj swój osobisty klucz API, aby wyświetlić jego zgłoszenia.",
   "6c9e9697e0097edd": "Nie połączono. Dodaj swój token API, aby wyświetlić jego zgłoszenia.",
@@ -7507,6 +7509,7 @@
   "fc276e57fc0e5c99": "Nie udało się udostępnić linku",
   "3e1fb0fa426dd629": "Skopiuj go zamiast tego.",
   "c0a91279ab9b7a3e": "Wyślij go jednej osobie. Działa raz i wygasa po 24 godzinach.",
+  "971bc05a59c0fbf3": "Gość widzi wątek tak jak Ty, łącznie z wynikami poleceń i rozumowaniem agenta.",
   "356ec2ce33231586": "Gość widzi wątek tak jak Ty, łącznie z wyjściem poleceń i rozumowaniem agenta. Każda wiadomość, którą wyśle, czeka na Ciebie.",
   "11bb30071c8d00e4": "Link działa raz i wygasa po 24 godzinach.",
   "f174b5d3c91658f9": "Wątek przenosi się z rozmową i kodem, łącznie z niewypchniętymi commitami i niezatwierdzonymi zmianami. Ta kopia staje się tylko do odczytu.",
@@ -8091,6 +8094,11 @@
   "15cf1e5f6faf65ee": "Żaden głos nie pasuje.",
   "2a2fa55f8a6965af": "Cel",
   "a49ef781dc54ea85": "Kopiuj cel",
+  "35ceda06faa027af": "Nie udało się zmienić dostępu gościa",
+  "2f5cf96240a87c0e": "Przyznać temu gościowi pełny dostęp?",
+  "9918c4eb72dfa78f": "Przyznaj pełny dostęp",
+  "fad96d1e3dba660d": ["Dostęp gościa: ", ["level"]],
+  "6d1bab199e4ff625": "Dostęp gościa",
   "8a4854e7c82b6069": "Pokazuje cel i zużycie",
   "48be2e3b88eaa9d1": "Zaznacz",
   "eef86042b35e9374": "Zaznacz wątki",

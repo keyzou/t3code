@@ -1,17 +1,21 @@
+import { FULL_GUEST_ACCESS_WARNING } from "@t3tools/client-runtime/state/guest-share";
 import { EnvironmentId, GuestShareId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ThreadGuestShare } from "@t3tools/contracts/guestShare";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
-const { Slot, sharing, created } = vi.hoisted(() => ({
+const { Slot, sharing, created, server } = vi.hoisted(() => ({
   Slot: ({ children }: { children?: ReactNode }) => children,
   created: {
     share: undefined as ThreadGuestShare | null | undefined,
     updatedAt: "1970-01-01T00:00:00.000Z",
     command: vi.fn(),
   },
+  server: { configs: { value: new Map<string, unknown>() }, canGiveFull: true },
   sharing: { messages: [] as Array<{ status: "pending" | "dismissed" }> },
 }));
 
@@ -35,8 +39,16 @@ vi.mock("@effect/atom-react", () => ({
         : atom.value,
 }));
 vi.mock("../../state/server", () => ({
-  serverEnvironment: { createGuestShare: { permissionAtom: () => ({ value: true }) } },
-  environmentServerConfigsAtom: {},
+  serverEnvironment: {
+    createGuestShare: {
+      permissionAtom: (_: unknown, input?: { access: string }) => ({
+        get value() {
+          return input?.access !== "full" || server.canGiveFull;
+        },
+      }),
+    },
+  },
+  environmentServerConfigsAtom: server.configs,
 }));
 vi.mock("../../state/threads", () => ({
   environmentThreadDetails: {
@@ -71,6 +83,17 @@ vi.mock("../../components/ui/Button", () => ({
       {label}
     </button>
   ),
+}));
+vi.mock("../../components/ui/ListSection", () => ({ ListSection: Slot }));
+vi.mock("../../components/ui/ListChoiceRow", () => ({
+  ListChoiceRow: (props: { label: string; selected: boolean; onPress: () => void }) => (
+    <button role="radio" aria-checked={props.selected} onClick={props.onPress}>
+      {props.label}
+    </button>
+  ),
+}));
+vi.mock("../../components/ui/Notice", () => ({
+  Notice: ({ message }: { message: string }) => message,
 }));
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../components/ui/AppBar", () => ({ AppBar: () => null }));
@@ -146,3 +169,64 @@ it.each(["expired", "stopped", "redeemed"] as const)(
     }
   },
 );
+
+it("creates a link that waits for approval unless the owner picks full access", async () => {
+  const threadId = ThreadId.make("thread");
+  const environmentId = EnvironmentId.make("test");
+  created.share = null;
+  created.command.mockResolvedValue(AsyncResult.failure(Cause.interrupt()));
+  server.configs.value.set("test", { environment: { capabilities: { guestShareAccess: true } } });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const press = (label: string) =>
+    act(async () =>
+      [...container.querySelectorAll("button")].find((it) => it.textContent === label)!.click(),
+    );
+  const renderSheet = () =>
+    act(async () =>
+      root.render(<ThreadGuestShareSheet route={{ params: { environmentId, threadId } }} />),
+    );
+  try {
+    await renderSheet();
+    expect(container.textContent).not.toContain("waits for you");
+    expect(container.querySelector("[aria-checked=true]")?.textContent).toBe(
+      "Approve each message",
+    );
+    await press("Create link");
+    expect(created.command).toHaveBeenLastCalledWith({
+      environmentId,
+      input: { threadId, access: "approve" },
+    });
+    expect(container.textContent).not.toContain(FULL_GUEST_ACCESS_WARNING);
+    await press("Full access");
+    expect(container.textContent).toContain(FULL_GUEST_ACCESS_WARNING);
+    await press("Create link");
+    expect(created.command).toHaveBeenLastCalledWith({
+      environmentId,
+      input: { threadId, access: "full" },
+    });
+    // An owner who may not give full access is not offered it, even if they had picked it.
+    server.canGiveFull = false;
+    await renderSheet();
+    expect(container.textContent).toContain("Each message they send waits for you.");
+    expect(container.textContent).not.toContain("Full access");
+    await press("Create link");
+    expect(created.command).toHaveBeenLastCalledWith({ environmentId, input: { threadId } });
+    server.canGiveFull = true;
+    // An older server drops the level, so the link must not look like it has one.
+    server.configs.value.set("test", { environment: { capabilities: {} } });
+    await renderSheet();
+    expect(container.textContent).toContain("Each message they send waits for you.");
+    expect(container.textContent).not.toContain("Full access");
+    await press("Create link");
+    expect(created.command).toHaveBeenLastCalledWith({ environmentId, input: { threadId } });
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+    created.command.mockReset();
+    created.share = undefined;
+    server.configs.value.clear();
+    server.canGiveFull = true;
+  }
+});
