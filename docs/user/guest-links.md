@@ -11,7 +11,7 @@ Share a single thread with a teammate in their browser—no account required. Gu
 2. Pick an [access level](#access-levels), then create the link.
 3. Send the copied link to one person (works in one browser and expires after 24 hours).
 
-Choose **Stop sharing** anytime to revoke immediately. Archiving the thread, generating a new link, or unlinking T3 Connect also ends the link.
+Choose **Stop sharing** in the thread anytime to revoke immediately. To see every thread a machine shares, open **Settings → Sharing & access** and pick the machine (on mobile: **Settings → Environments**, then the machine). **Shared threads** lists each link that has not expired, used or not, with its own **Stop sharing**. Archiving the thread, generating a new link, or unlinking T3 Connect also ends the link.
 
 ## Access levels
 

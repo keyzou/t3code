@@ -254,6 +254,7 @@ import {
   GuestShareCreateResult,
   GuestShareSetAccessError,
   GuestShareSetAccessInput,
+  GuestShareListResult,
 } from "./guestShare.ts";
 import { PullRequestReviewGuideResult } from "./pullRequestReviewGuide.ts";
 import {
@@ -738,6 +739,7 @@ export const WS_METHODS = {
   agentFeedbackAnswerRequest: "agentFeedback.answerRequest",
   guestShareCreate: "guestShare.create",
   guestShareSetAccess: "guestShare.setAccess",
+  guestShareList: "guestShare.list",
   scheduledTasksListWebhookDeliveries: "scheduledTasks.listWebhookDeliveries",
   scheduledTasksGetWebhookDelivery: "scheduledTasks.getWebhookDelivery",
 
@@ -2759,6 +2761,12 @@ const WsGuestShareSetAccessRpc = Rpc.make(WS_METHODS.guestShareSetAccess, {
   error: Schema.Union([GuestShareSetAccessError, EnvironmentAuthorizationError]),
 });
 
+const WsGuestShareListRpc = Rpc.make(WS_METHODS.guestShareList, {
+  payload: Schema.Struct({}),
+  success: GuestShareListResult,
+  error: Schema.Union([OrchestrationV2GetShellSnapshotError, EnvironmentAuthorizationError]),
+});
+
 const WsSecretsAnswerRequestRpc = Rpc.make(WS_METHODS.secretsAnswerRequest, {
   payload: SecretRequestAnswerInput,
   error: Schema.Union([SecretRequestError, EnvironmentAuthorizationError]),
@@ -2830,6 +2838,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsIssueTrackersBindProjectRpc,
   WsGuestShareCreateRpc,
   WsGuestShareSetAccessRpc,
+  WsGuestShareListRpc,
   WsServerProbeRpc,
   WsServerGetConfigRpc,
   WsServerRefreshProvidersRpc,

@@ -194,7 +194,9 @@ export function decideGuestShareCommand(input: {
         : withShare({ ...active.success, access: command.access });
     }
     case "thread.guest-share.close":
-      return share === null ? Result.succeed(thread) : withShare(null);
+      return share === null || (command.shareId !== undefined && command.shareId !== share.id)
+        ? Result.succeed(thread)
+        : withShare(null);
     case "thread.guest-share.redeem": {
       const active = activeGuestShare(thread, command.shareId, now);
       if (Result.isFailure(active)) return Result.fail(active.failure);
