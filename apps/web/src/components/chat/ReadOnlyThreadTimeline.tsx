@@ -32,7 +32,6 @@ import type { ChatFileAttachment } from "~/types";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { MessagesTimeline, type MessagesTimelineHistoryControls } from "./MessagesTimeline";
 import { ScrollToEndButton } from "./TimelineOverlays";
-import { ReadOnlyRequestCardsContext } from "./TimelineRowParts";
 import type { TimelineRow, TimelineRowSharedState, TurnItemSource } from "./timelineRowContext";
 import { useTimelineFollow } from "./useTimelineFollow";
 
@@ -59,6 +58,8 @@ export function ReadOnlyThreadTimeline(props: {
   /** Keys the list. It holds no ":" so the timeline finds no environment thread behind it. */
   readonly threadKey: string;
   readonly projection: OrchestrationV2ThreadProjection;
+  /** The projection is a kept copy that a stream still has to bring up to date. */
+  readonly syncing?: boolean;
   readonly historyControls: MessagesTimelineHistoryControls | undefined;
   /** Where expanded rows read an item's detail. */
   readonly turnItemSource: TurnItemSource;
@@ -125,48 +126,47 @@ export function ReadOnlyThreadTimeline(props: {
         }}
       >
         <SideThreadsOpenContext value={false}>
-          <ReadOnlyRequestCardsContext value={true}>
-            <MessagesTimeline
-              listRef={listRef}
-              timelineEntries={entries}
-              isWorking={isWorking}
-              activeTurnStartedAt={workStartedAt}
-              latestRun={activityRun}
-              runningRunId={runningRunId}
-              turnDiffSummaries={NO_TURN_DIFFS}
-              runs={projection.runs}
-              workflowAgents={deriveWorkflowAgentCounts(projection.subagents)}
-              routeThreadKey={threadKey}
-              onOpenThread={ignore}
-              supportsConversationRollback={false}
-              onRevertToTurnCount={ignore}
-              isRevertingCheckpoint={false}
-              onImageExpand={props.onImageExpand}
-              onFileOpen={props.onFileOpen}
-              onFileDownload={props.onFileOpen}
-              renderHtmlRender={props.renderHtmlRender}
-              turnItemSource={props.turnItemSource}
-              historyControls={props.historyControls}
-              {...(props.approvals === undefined
-                ? {}
-                : { ...props.approvals, canOperateThread: true })}
-              activeThreadEnvironmentId={NO_ENVIRONMENT_ID}
-              markdownCwd={undefined}
-              resolvedTheme={resolvedTheme}
-              timestampFormat="locale"
-              workspaceRoot={undefined}
-              anchorMessageId={null}
-              onAnchorReady={ignore}
-              onAnchorSizeChanged={ignore}
-              contentInsetEndAdjustment={0}
-              emptyPlaceholderInset={0}
-              liveFollowEnabled={follow.timelineLiveFollowEnabled}
-              onIsAtEndChange={follow.onIsAtEndChangeStable}
-              onViewportAttach={follow.attachTimelineViewport}
-              onFooterGrow={follow.onTimelineFooterGrowStable}
-              footer={props.renderFooter?.(items) ?? null}
-            />
-          </ReadOnlyRequestCardsContext>
+          <MessagesTimeline
+            listRef={listRef}
+            timelineEntries={entries}
+            isWorking={isWorking}
+            syncing={props.syncing === true}
+            activeTurnStartedAt={workStartedAt}
+            latestRun={activityRun}
+            runningRunId={runningRunId}
+            turnDiffSummaries={NO_TURN_DIFFS}
+            runs={projection.runs}
+            workflowAgents={deriveWorkflowAgentCounts(projection.subagents)}
+            routeThreadKey={threadKey}
+            onOpenThread={ignore}
+            supportsConversationRollback={false}
+            onRevertToTurnCount={ignore}
+            isRevertingCheckpoint={false}
+            onImageExpand={props.onImageExpand}
+            onFileOpen={props.onFileOpen}
+            onFileDownload={props.onFileOpen}
+            renderHtmlRender={props.renderHtmlRender}
+            turnItemSource={props.turnItemSource}
+            historyControls={props.historyControls}
+            {...(props.approvals === undefined
+              ? {}
+              : { ...props.approvals, canOperateThread: true })}
+            activeThreadEnvironmentId={NO_ENVIRONMENT_ID}
+            markdownCwd={undefined}
+            resolvedTheme={resolvedTheme}
+            timestampFormat="locale"
+            workspaceRoot={undefined}
+            anchorMessageId={null}
+            onAnchorReady={ignore}
+            onAnchorSizeChanged={ignore}
+            contentInsetEndAdjustment={0}
+            emptyPlaceholderInset={0}
+            liveFollowEnabled={follow.timelineLiveFollowEnabled}
+            onIsAtEndChange={follow.onIsAtEndChangeStable}
+            onViewportAttach={follow.attachTimelineViewport}
+            onFooterGrow={follow.onTimelineFooterGrowStable}
+            footer={props.renderFooter?.(items) ?? null}
+          />
         </SideThreadsOpenContext>
         {follow.showScrollToBottom ? (
           <ScrollToEndButton summary={null} bottom={4} onScrollToEnd={scrollToEnd} />

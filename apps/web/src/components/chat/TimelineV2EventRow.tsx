@@ -7,15 +7,14 @@ import { FeedbackRequestCard } from "./FeedbackRequestCard";
 import { HandoffRequestCard } from "./HandoffRequestCard";
 import { LinkRequestCard } from "./LinkRequestCard";
 import { SecretRequestCard } from "./SecretRequestCard";
-import { ReadOnlyRequestCardsContext } from "./TimelineRowParts";
 import { TimelineRowCtx, type TimelineRow } from "./timelineRowContext";
 
 export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "event" }> }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
-  const { item, visibility } = row.projectedItem;
-  // An inherited request waits elsewhere, so its card is a status row.
-  const cardVisibility = use(ReadOnlyRequestCardsContext) ? "inherited" : visibility;
+  const { item } = row.projectedItem;
+  // Without a thread behind the view, as on a guest page, its requests are answered elsewhere.
+  const visibility = ctx.threadRef === null ? "inherited" : row.projectedItem.visibility;
   const retryRunId =
     visibility === "local" &&
     item.type === "run_interrupt_result" &&
@@ -57,7 +56,7 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
       <SecretRequestCard
         environmentId={ctx.activeThreadEnvironmentId}
         item={item}
-        visibility={cardVisibility}
+        visibility={visibility}
       />
     );
   }
@@ -66,7 +65,7 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
       <FeedbackRequestCard
         environmentId={ctx.activeThreadEnvironmentId}
         item={item}
-        visibility={cardVisibility}
+        visibility={visibility}
       />
     );
   }
@@ -75,7 +74,7 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
       <HandoffRequestCard
         environmentId={ctx.activeThreadEnvironmentId}
         item={item}
-        visibility={cardVisibility}
+        visibility={visibility}
       />
     );
   }
@@ -84,7 +83,7 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
       <LinkRequestCard
         environmentId={ctx.activeThreadEnvironmentId}
         item={item}
-        visibility={cardVisibility}
+        visibility={visibility}
       />
     );
   }
