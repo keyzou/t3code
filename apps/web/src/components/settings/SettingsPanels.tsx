@@ -96,6 +96,7 @@ import {
   resolveThreadDetailsVisibility,
   RESET_THREAD_DETAILS_ITEMS,
 } from "../chat/threadDetailsItems";
+import { insertLocalizedDigits } from "~/lib/localizedDigits";
 import { isMacPlatform } from "../../lib/utils";
 import {
   useEnvironmentProvidersIgnoringCheckedAt,
@@ -883,6 +884,7 @@ function AutoSettleDaysInput({
       max={max}
       className="w-full sm:w-24"
       value={field.draft}
+      onBeforeInput={insertLocalizedDigits}
       onChange={(event) => setField(editAutoSettleDaysField(field, event.target.value))}
       onBlur={commit}
       onKeyDown={(event) => {
