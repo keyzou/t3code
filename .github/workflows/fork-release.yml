@@ -138,7 +138,9 @@ jobs:
     with:
       version: ${{ needs.version.outputs.version }}
       ref: ${{ needs.version.outputs.ref }}
-      release_channel: nightly
+      # Not "nightly": upstream refuses unsigned Windows builds on that channel. The app's update channel
+      # comes from the version, and only "preview" changes which assets are collected.
+      release_channel: fork
       relay_client_tracing: false
       clerk_publishable_key: ${{ needs.version.outputs.clerk_publishable_key }}
       clerk_jwt_template: ${{ needs.version.outputs.clerk_jwt_template }}
@@ -161,7 +163,7 @@ jobs:
     with:
       version: ${{ needs.version.outputs.version }}
       ref: ${{ needs.version.outputs.ref }}
-      release_channel: nightly
+      release_channel: fork
       relay_client_tracing: false
       clerk_publishable_key: ${{ needs.version.outputs.clerk_publishable_key }}
       clerk_jwt_template: ${{ needs.version.outputs.clerk_jwt_template }}
